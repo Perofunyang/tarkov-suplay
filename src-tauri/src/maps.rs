@@ -1,3 +1,4 @@
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -14,7 +15,6 @@ struct RawMapGroup {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawVariantMap {
-    key: String,
     projection: Option<String>,
     tile_size: Option<u32>,
     min_zoom: Option<f64>,
@@ -64,7 +64,6 @@ pub struct MapLayerDto {
     pub tile_path: Option<String>,
     pub show: bool,
     pub min_height: Option<f64>,
-    pub max_height: Option<f64>,
     pub extents: Vec<MapExtentDto>,
 }
 
@@ -72,12 +71,12 @@ fn parse_extent_bounds(raw: &[Vec<serde_json::Value>]) -> Vec<[[f64; 2]; 2]> {
     let mut out = Vec::new();
     for item in raw {
         if item.len() >= 2 {
-            let p1 = item[0].as_array().and_then(|a| {
-                Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])
-            });
-            let p2 = item[1].as_array().and_then(|a| {
-                Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])
-            });
+            let p1 = item[0]
+                .as_array()
+                .and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?]));
+            let p2 = item[1]
+                .as_array()
+                .and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?]));
             if let (Some(a), Some(b)) = (p1, p2) {
                 out.push([a, b]);
             }
@@ -146,35 +145,37 @@ pub fn normalize_map_code(raw: &str) -> Option<&'static str> {
     }
 }
 
+fn http_client() -> Result<Client, String> {
+    Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| format!("HTTP 클라이언트 초기화 실패: {e}"))
+}
+
 async fn load_raw_maps_json(app: &tauri::AppHandle) -> Result<String, String> {
     let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
     let cache_path = cache_dir.join("maps_config.json");
 
-    // 캐시가 12시간 이내면 즉시 사용
-    if let Ok(meta) = fs::metadata(&cache_path) {
-        if let Ok(modified) = meta.modified() {
-            if let Ok(age) = SystemTime::now().duration_since(modified) {
-                if age < Duration::from_secs(12 * 3600) {
-                    if let Ok(text) = fs::read_to_string(&cache_path) {
-                        if !text.is_empty() {
-                            return Ok(text);
-                        }
-                    }
-                }
-            }
-        }
+    if let Ok(meta) = fs::metadata(&cache_path)
+        && let Ok(modified) = meta.modified()
+        && let Ok(age) = SystemTime::now().duration_since(modified)
+        && age < Duration::from_secs(12 * 3600)
+        && let Ok(text) = fs::read_to_string(&cache_path)
+        && !text.is_empty()
+    {
+        return Ok(text);
     }
 
     let url = "https://raw.githubusercontent.com/the-hideout/tarkov-dev/main/src/data/maps.json";
-    match reqwest::get(url).await {
+    let client = http_client()?;
+    match client.get(url).send().await {
         Ok(resp) if resp.status().is_success() => {
             let text = resp.text().await.map_err(|e| format!("maps.json 읽기 실패: {e}"))?;
             let _ = fs::write(&cache_path, &text);
             Ok(text)
         }
         Ok(resp) => {
-            // 실패해도 기존 캐시가 있으면 폴백
             if let Ok(text) = fs::read_to_string(&cache_path) {
                 return Ok(text);
             }
@@ -227,8 +228,11 @@ pub async fn get_map_configs(app: tauri::AppHandle) -> Result<Vec<MapConfigDto>,
             .layers
             .into_iter()
             .map(|l| {
-                let min_h = l.extents.iter().filter_map(|e| e.height.map(|h| h[0])).reduce(f64::min);
-                let max_h = l.extents.iter().filter_map(|e| e.height.map(|h| h[1])).reduce(f64::max);
+                let min_h = l
+                    .extents
+                    .iter()
+                    .filter_map(|e| e.height.map(|h| h[0]))
+                    .reduce(f64::min);
                 let extents = l
                     .extents
                     .into_iter()
@@ -246,7 +250,6 @@ pub async fn get_map_configs(app: tauri::AppHandle) -> Result<Vec<MapConfigDto>,
                     tile_path: l.tile_path,
                     show: l.show.unwrap_or(false),
                     min_height: min_h,
-                    max_height: max_h,
                     extents,
                 }
             })
@@ -298,15 +301,17 @@ pub async fn get_map_svg(
 
     let cache_path = cache_dir.join(format!("{safe_id}.svg"));
 
-    if cache_path.exists() {
-        if let Ok(svg) = fs::read_to_string(&cache_path) {
-            if svg.contains("<svg") {
-                return Ok(svg);
-            }
-        }
+    if cache_path.exists()
+        && let Ok(svg) = fs::read_to_string(&cache_path)
+        && svg.contains("<svg")
+    {
+        return Ok(svg);
     }
 
-    let response = reqwest::get(&svg_url)
+    let client = http_client()?;
+    let response = client
+        .get(&svg_url)
+        .send()
         .await
         .map_err(|e| format!("SVG 다운로드 실패: {e}"))?;
 

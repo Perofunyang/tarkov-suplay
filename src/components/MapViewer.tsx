@@ -21,7 +21,7 @@ interface SvgFloorLayer {
   rank: number;
   isMainGround: boolean;
   extents: MapExtent[];
-  element: SVGGElement;
+  elements: SVGGElement[];
 }
 
 interface TileFloorLayer {
@@ -38,6 +38,15 @@ interface MarkerCluster {
   key: string;
   representative: AiMarker;
   members: AiMarker[];
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function applyRotation(latLng: L.LatLng, rotation: number): L.LatLng {
@@ -109,18 +118,25 @@ function getSvgFloorRank(svgLayerName: string, displayName: string): number {
   return 0;
 }
 
-function formatSvgFloorLabel(svgLayerName: string, displayName: string): string {
+function formatSvgFloorLabel(
+  svgLayerName: string,
+  displayName: string,
+  hasGround: boolean,
+  hasFirst: boolean
+): string {
   const n = `${svgLayerName} ${displayName}`.toLowerCase();
+  const offset = hasGround && hasFirst ? 1 : 0;
+
   if (n.includes("underground") || n.includes("basement") || n.includes("subway")) return "지하";
   if (n.includes("bunker")) return "지하(벙커)";
   if (n.includes("tunnel")) return "터널";
   if (n.includes("ground")) return "1층(지상)";
-  if (n.includes("2nd") || n.includes("second")) return "2층";
-  if (n.includes("3rd") || n.includes("third")) return "3층";
-  if (n.includes("4th") || n.includes("fourth")) return "4층";
-  if (n.includes("5th") || n.includes("fifth")) return "5층";
-  if (n.includes("1st") || n.includes("first")) return "2층";
   if (n.includes("roof")) return "옥상";
+  if (n.includes("1st") || n.includes("first")) return `${1 + offset}층`;
+  if (n.includes("2nd") || n.includes("second")) return `${2 + offset}층`;
+  if (n.includes("3rd") || n.includes("third")) return `${3 + offset}층`;
+  if (n.includes("4th") || n.includes("fourth")) return `${4 + offset}층`;
+  if (n.includes("5th") || n.includes("fifth")) return `${5 + offset}층`;
   return displayName;
 }
 
@@ -130,7 +146,7 @@ function detectConfiguredSvgFloors(
 ): SvgFloorLayer[] {
   const specs: {
     svgLayer: string;
-    label: string;
+    rawName: string;
     isMainGround: boolean;
     extents: MapExtent[];
   }[] = [];
@@ -138,7 +154,7 @@ function detectConfiguredSvgFloors(
   if (mapConfig.svgLayer) {
     specs.push({
       svgLayer: mapConfig.svgLayer,
-      label: formatSvgFloorLabel(mapConfig.svgLayer, "Ground"),
+      rawName: "Ground",
       isMainGround: true,
       extents: [],
     });
@@ -151,7 +167,7 @@ function detectConfiguredSvgFloors(
     }
     specs.push({
       svgLayer: layer.svgLayer,
-      label: formatSvgFloorLabel(layer.svgLayer, layer.name),
+      rawName: layer.name,
       isMainGround: false,
       extents: layer.extents ?? [],
     });
@@ -161,24 +177,38 @@ function detectConfiguredSvgFloors(
     return [];
   }
 
+  const hasGround = specs.some((s) =>
+    `${s.svgLayer} ${s.rawName}`.toLowerCase().includes("ground")
+  );
+  const hasFirst = specs.some((s) => {
+    const n = `${s.svgLayer} ${s.rawName}`.toLowerCase();
+    return n.includes("1st") || n.includes("first");
+  });
+
   const allGroups = Array.from(svgEl.querySelectorAll<SVGGElement>("g"));
   const matched: SvgFloorLayer[] = [];
 
   for (const spec of specs) {
     const target = spec.svgLayer.toLowerCase();
-    const found = allGroups.find((g) => {
+    const elements = allGroups.filter((g) => {
       const id = decodeLayerId(g).toLowerCase();
       return id === target || id.startsWith(`${target}_`);
     });
 
-    if (found) {
+    if (elements.length > 0) {
+      const label = formatSvgFloorLabel(
+        spec.svgLayer,
+        spec.rawName,
+        hasGround,
+        hasFirst
+      );
       matched.push({
         key: spec.svgLayer,
-        label: spec.label,
-        rank: getSvgFloorRank(spec.svgLayer, spec.label),
+        label,
+        rank: getSvgFloorRank(spec.svgLayer, spec.rawName),
         isMainGround: spec.isMainGround,
         extents: spec.extents,
-        element: found,
+        elements,
       });
     }
   }
@@ -206,7 +236,7 @@ function formatTileFloorLabel(name: string, tilePath: string): string {
     "Stairs (blocked)": "13. 계단(봉쇄)",
     "Bridge": "14. 함교",
     "Bridge Roof": "15. 함교 옥상",
-    "Technical": "지하(기술층)",
+    "Technical": "지하 기술층",
     "1st Level": "1층",
     "Second Level": "2층",
   };
@@ -312,7 +342,7 @@ function difficultyRank(diff: string): number {
   }
 }
 
-/// 같은 좌표(1.2m 이내) + 동일 상태/종류 핀을 하나의 숫자 배지 클러스터로 묶음
+/// 같은 좌표(평면 1.2m, 높이 2.5m 이내) + 동일 상태/종류 핀을 하나의 숫자 배지 클러스터로 묶음
 function clusterMarkers(markers: AiMarker[]): MarkerCluster[] {
   const clusters: MarkerCluster[] = [];
   const used = new Array<boolean>(markers.length).fill(false);
@@ -327,14 +357,14 @@ function clusterMarkers(markers: AiMarker[]): MarkerCluster[] {
       if (markers[i].alive !== markers[j].alive) continue;
       if (markers[i].category !== markers[j].category) continue;
       const dx = markers[i].pos[0] - markers[j].pos[0];
+      const dy = markers[i].pos[1] - markers[j].pos[1];
       const dz = markers[i].pos[2] - markers[j].pos[2];
-      if (dx * dx + dz * dz <= 1.2 * 1.2) {
+      if (Math.abs(dy) <= 2.5 && dx * dx + dz * dz <= 1.2 * 1.2) {
         used[j] = true;
         members.push(markers[j]);
       }
     }
 
-    // 대표 핀 선택: PMC라면 가장 높은 난이도, 사망이면 내 킬 우선
     const representative = [...members].sort((a, b) => {
       if (a.killedByMe !== b.killedByMe) return a.killedByMe ? -1 : 1;
       return difficultyRank(b.difficulty) - difficultyRank(a.difficulty);
@@ -354,13 +384,13 @@ function buildClusterIcon(cluster: MarkerCluster): L.DivIcon {
   const marker = cluster.representative;
   const count = cluster.members.length;
   const anyMyKill = cluster.members.some((m) => m.killedByMe);
+  const safeLabel = escapeHtml(marker.label);
 
   const diffCls =
     marker.category === "pmc" && marker.difficulty
       ? `diff-${marker.difficulty}`
       : "";
 
-  // 일반 블랙 디비전 대원은 텍스트 라벨 없이 핀 색상으로만 표시해 지도가 가려지지 않게 함 (보스/BTR만 라벨 표시)
   const showTag = marker.category === "boss" || marker.category === "btr";
   const countBadge =
     count >= 2 ? `<span class="pin-count-badge">${count}</span>` : "";
@@ -376,7 +406,7 @@ function buildClusterIcon(cluster: MarkerCluster): L.DivIcon {
       .join(" ");
 
     const deadLabelHtml = showTag
-      ? `<span class="ai-pin-tag dead">${marker.label} ✕</span>`
+      ? `<span class="ai-pin-tag dead">${safeLabel} ✕</span>`
       : "";
 
     return L.divIcon({
@@ -388,7 +418,7 @@ function buildClusterIcon(cluster: MarkerCluster): L.DivIcon {
   }
 
   const labelHtml = showTag
-    ? `<span class="ai-pin-tag">${marker.label}</span>`
+    ? `<span class="ai-pin-tag">${safeLabel}</span>`
     : "";
 
   const innerSymbol =
@@ -417,6 +447,7 @@ export function MapViewer({
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const aiLayerRef = useRef<L.LayerGroup | null>(null);
   const boundsRef = useRef<L.LatLngBounds | null>(null);
+  const lastClusterSigRef = useRef<string>("");
   const [mapVersion, setMapVersion] = useState(0);
   const [tileStatusError, setTileStatusError] = useState<string | null>(null);
 
@@ -470,6 +501,7 @@ export function MapViewer({
     if (!host || !cfg || !readyKey) return;
 
     setTileStatusError(null);
+    lastClusterSigRef.current = "";
 
     const crs = createTarkovCRS(cfg);
     const bounds = toLatLngBounds(cfg.bounds);
@@ -512,9 +544,11 @@ export function MapViewer({
         const detected = detectConfiguredSvgFloors(svgEl, cfg);
         setSvgFloors(detected);
         setActiveSvgFloor("ALL");
+        setSoloSvgFloor(false);
       }
     } else {
       setSvgFloors([]);
+      setSoloSvgFloor(false);
     }
 
     map.fitBounds(bounds, { animate: false });
@@ -528,6 +562,7 @@ export function MapViewer({
 
     return () => {
       ro.disconnect();
+      lastClusterSigRef.current = "";
       aiLayerRef.current = null;
       tileLayerRef.current = null;
       mapRef.current = null;
@@ -603,7 +638,7 @@ export function MapViewer({
     if (effectiveTileFloor.isMainGround) {
       const otherLayers = tileFloors.filter((f) => !f.isMainGround && f.extents.length > 0);
       return baseVisible.filter((m) =>
-        !otherLayers.some((other) => matchesExtents(m.pos, other.extents))
+        !otherLayers.some((other) => matchesExtents(m.pos, other.extents, 0.15))
       );
     }
     if (effectiveTileFloor.extents.length === 0) return baseVisible;
@@ -625,13 +660,29 @@ export function MapViewer({
     const group = aiLayerRef.current;
     if (!group) return;
 
-    group.clearLayers();
     const clusters = clusterMarkers(floorFilteredMarkers);
+    const sig =
+      `${mapVersion}|${clickThrough ? 1 : 0}|` +
+      clusters
+        .map((c) => {
+          const r = c.representative;
+          const myKillCount = c.members.filter((m) => m.killedByMe).length;
+          return `${c.key}:${r.alive ? 1 : 0}:${r.pos[0].toFixed(2)},${r.pos[1].toFixed(2)},${r.pos[2].toFixed(2)}:${r.time}:${r.zone}:${myKillCount}`;
+        })
+        .join(";");
+
+    if (sig === lastClusterSigRef.current) return;
+    lastClusterSigRef.current = sig;
+
+    group.clearLayers();
 
     for (const c of clusters) {
       const rep = c.representative;
       const latLng = L.latLng(rep.pos[2], rep.pos[0]);
       const icon = buildClusterIcon(c);
+      const safeLabel = escapeHtml(rep.label);
+      const safeTime = escapeHtml(rep.time);
+      const safeZone = escapeHtml(rep.zone);
 
       let tip: string;
       if (c.members.length === 1) {
@@ -640,11 +691,11 @@ export function MapViewer({
           : rep.killedByMe
             ? "사망 확인 · 내 킬"
             : "사망 확인";
-        const zoneText = rep.zone ? `<br/>구역: ${rep.zone}` : "";
-        tip = `<b>${rep.label}</b><br/>${statusText}<br/>시각: ${rep.time} · 고도 ${rep.pos[1].toFixed(1)}m${zoneText}`;
+        const zoneText = safeZone ? `<br/>구역: ${safeZone}` : "";
+        tip = `<b>${safeLabel}</b><br/>${statusText}<br/>시각: ${safeTime} · 고도 ${rep.pos[1].toFixed(1)}m${zoneText}`;
       } else {
         const lines = c.members
-          .map((m) => `• ${m.label}${m.killedByMe ? " [내 킬]" : ""}`)
+          .map((m) => `· ${escapeHtml(m.label)}${m.killedByMe ? " [내 킬]" : ""}`)
           .join("<br/>");
         const stateTitle = rep.alive ? "겹친 스폰" : "겹친 사망";
         tip = `<b>${stateTitle} (${c.members.length}명)</b><br/>${lines}<br/>고도 ${rep.pos[1].toFixed(1)}m`;
@@ -661,8 +712,10 @@ export function MapViewer({
 
     if (activeSvgFloor === "ALL") {
       svgFloors.forEach((f) => {
-        f.element.style.display = "";
-        f.element.style.opacity = "1";
+        f.elements.forEach((el) => {
+          el.style.display = "";
+          el.style.opacity = "1";
+        });
       });
       return;
     }
@@ -671,19 +724,27 @@ export function MapViewer({
     const selectedRank = selected ? selected.rank : 0;
 
     svgFloors.forEach((f) => {
+      let display = "";
+      let opacity = "1";
+
       if (f.key === activeSvgFloor) {
-        f.element.style.display = "";
-        f.element.style.opacity = "1";
+        display = "";
+        opacity = "1";
       } else if (f.rank > selectedRank) {
-        f.element.style.display = "none";
+        display = "none";
       } else if (selectedRank >= 0 && f.rank < 0) {
-        f.element.style.display = "none";
+        display = "none";
       } else if (soloSvgFloor) {
-        f.element.style.display = "none";
+        display = "none";
       } else {
-        f.element.style.display = "";
-        f.element.style.opacity = "0.2";
+        display = "";
+        opacity = "0.2";
       }
+
+      f.elements.forEach((el) => {
+        el.style.display = display;
+        el.style.opacity = opacity;
+      });
     });
   }, [isSvgMode, svgFloors, activeSvgFloor, soloSvgFloor]);
 

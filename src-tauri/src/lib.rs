@@ -83,7 +83,6 @@ pub fn run() {
     let failed_shortcuts = Arc::new(Mutex::new(Vec::<String>::new()));
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let initial_cfg = game_settings::init_app_config(app.handle());

@@ -55,7 +55,6 @@ pub struct BtrStatusDto {
 pub struct AiMarkerDto {
     pub id: String,
     pub category: String, // "boss" | "follower" | "pmc" | "blackdiv" | "vsrf" | "civilian" | "special" | "sniper" | "scav" | "btr"
-    pub role: String,
     pub label: String,
     pub difficulty: String,
     pub alive: bool,
@@ -90,8 +89,6 @@ pub struct RaidCountersDto {
     pub scav_dead: usize,
     pub sniper_alive: usize,
     pub sniper_dead: usize,
-    pub special_alive: usize,
-    pub special_dead: usize,
     pub player_kills: usize,
 }
 
@@ -101,7 +98,6 @@ pub struct RaidSnapshotDto {
     pub raid_key: String,
     pub map_id: String,
     pub pool_map_id: String,
-    pub raid_started: bool,
     pub raid_ended: bool,
     pub has_ai_data: bool,
     pub diagnostic: String,
@@ -185,9 +181,7 @@ struct BossTracker {
 
 #[derive(Default)]
 struct PmcTracker {
-    role: String,
     planned_waves: usize,
-    not_planned_waves: usize,
     instances: Vec<AiInstance>,
 }
 
@@ -196,12 +190,10 @@ struct RaidState {
     map_id: String,
     scene_map_id: String,
     pool_map_id: String,
-    raw_map: String,
     raid_id: String,
     boundary: NaiveDateTime,
-    started: Option<NaiveDateTime>,
+    has_ai_data: bool,
     ended: bool,
-    ended_at: Option<NaiveDateTime>,
     game_date_time: Option<NaiveDateTime>,
     game_time_factor: f64,
     raid_duration_secs: Option<f64>,
@@ -226,12 +218,10 @@ impl RaidState {
             map_id: String::new(),
             scene_map_id: String::new(),
             pool_map_id: String::new(),
-            raw_map: String::new(),
             raid_id: String::new(),
             boundary,
-            started: None,
+            has_ai_data: false,
             ended: false,
-            ended_at: None,
             game_date_time: None,
             game_time_factor: 7.0,
             raid_duration_secs: None,
@@ -309,11 +299,11 @@ fn korean_role_name(role: &str) -> String {
         "bossbullyblackdiv" => "블랙 디비전 (보스)".to_string(),
         "followerbullyblackdiv" => "블랙 디비전 호위".to_string(),
         "blackdivision" | "pmcbotblackdiv" | "pmcbotblackdivseason" => "블랙 디비전".to_string(),
-        "bosswedge" | "bosswedgelab" => "웨지 (Wedge)".to_string(),
-        "followerwedgelab" => "웨지 호위".to_string(),
-        "bosskojaniy" => "슈트르만".to_string(),
+        "bosswedge" | "bosswedgelab" => "웻지 (Wedge)".to_string(),
+        "followerwedgelab" => "웻지 호위".to_string(),
+        "bosskojaniy" => "쉬트르만".to_string(),
         "bossgluhar" => "글루하".to_string(),
-        "bosssanitar" => "세니타".to_string(),
+        "bosssanitar" => "새니타".to_string(),
         "bossknight" => "나이트".to_string(),
         "followerbigpipe" => "빅 파이프".to_string(),
         "followerbirdeye" => "버드아이".to_string(),
@@ -534,7 +524,7 @@ impl Matchers {
             pos_re: Regex::new(r"\bpos:\(([^)]+)\)").unwrap(),
             profile_re: Regex::new(r"\bprofileId:(\w+)").unwrap(),
             id_re: Regex::new(r"\bid:(\w+)").unwrap(),
-            local_player_re: Regex::new(r"\bPlayer id:1\s+isAI:False\b.*?\bname:(.*?)\s+Standing:").unwrap(),
+            local_player_re: Regex::new(r"\bPlayer id:(\d+)\s+isAI:False\b.*?\bname:(.*?)\s+Standing:").unwrap(),
             hit_re: Regex::new(r"\bbotId:(\d+)\b.*?\sfrom:(.+?)\s*$").unwrap(),
             dispose_re: Regex::new(r"\bbot dispose:(\d+)\b").unwrap(),
             died_re: Regex::new(r"\bBotDied pos:\(([^)]+)\)").unwrap(),
@@ -583,15 +573,15 @@ impl Matchers {
                 extra = cap[2].to_string();
             }
         } else if line.contains("GameTimer utcNow:") {
-            if let Some(cap) = self.raid_timer_re.captures(line) {
-                if let (Ok(t1), Ok(t2)) = (
+            if let Some(cap) = self.raid_timer_re.captures(line)
+                && let (Ok(t1), Ok(t2)) = (
                     NaiveDateTime::parse_from_str(&cap[1], "%m/%d/%Y %H:%M:%S"),
                     NaiveDateTime::parse_from_str(&cap[2], "%m/%d/%Y %H:%M:%S"),
-                ) {
-                    kind = Some(EventKind::RaidTimer);
-                    let secs = ((t2 - t1).num_milliseconds() as f64 / 1000.0).max(0.0);
-                    value = format!("{secs:.3}");
-                }
+                )
+            {
+                kind = Some(EventKind::RaidTimer);
+                let secs = ((t2 - t1).num_milliseconds() as f64 / 1000.0).max(0.0);
+                value = format!("{secs:.3}");
             }
         } else if time_only {
             return None;
@@ -637,7 +627,10 @@ impl Matchers {
             }
         } else if line.contains("|application|GameStarted:") {
             kind = Some(EventKind::Start);
-        } else if line.contains("|backend|") && line.contains("---> Request") && line.contains("client/match/local/end") {
+        } else if line.contains("|backend|")
+            && line.contains("---> Request")
+            && line.contains("client/match/local/end")
+        {
             kind = Some(EventKind::End);
         } else if line.contains("|aiData|Profile for bot typeA taken") {
             if let Some(cap) = self.pmc_taken_re.captures(line) {
@@ -668,7 +661,11 @@ impl Matchers {
                     .captures(line)
                     .map(|c| c[1].to_string())
                     .unwrap_or_default();
-                let bot = self.id_re.captures(line).map(|c| c[1].to_string()).unwrap_or_default();
+                let bot = self
+                    .id_re
+                    .captures(line)
+                    .map(|c| c[1].to_string())
+                    .unwrap_or_default();
                 let prof = self.profile_re.captures(line).map(|c| c[1].to_string());
                 id = prof.unwrap_or_else(|| bot.clone());
                 bot_id = bot;
@@ -676,7 +673,8 @@ impl Matchers {
         } else if line.contains("|aiData|AIDATA create") {
             if let Some(cap) = self.local_player_re.captures(line) {
                 kind = Some(EventKind::LocalPlayer);
-                value = cap[1].trim().to_string();
+                id = cap[1].to_string();
+                value = cap[2].trim().to_string();
             }
         } else if line.contains("|aiData|bot get hit from enemy.") {
             if let Some(cap) = self.hit_re.captures(line) {
@@ -701,12 +699,12 @@ impl Matchers {
                 bot_id = cap[2].to_string();
                 value = cap[3].to_string();
             }
-        } else if line.contains("|aiData|Add enemy") {
-            if let Some(cap) = self.add_enemy_re.captures(line) {
-                kind = Some(EventKind::Zone);
-                extra = cap[1].to_string();
-                value = cap[2].to_string();
-            }
+        } else if line.contains("|aiData|Add enemy")
+            && let Some(cap) = self.add_enemy_re.captures(line)
+        {
+            kind = Some(EventKind::Zone);
+            extra = cap[1].to_string();
+            value = cap[2].to_string();
         }
 
         let k = kind?;
@@ -763,7 +761,7 @@ impl Matchers {
 
 fn cultist_window_overlaps(game_time: NaiveDateTime, factor: f64, duration_secs: Option<f64>) -> bool {
     let h = game_time.time().hour();
-    if h >= 22 || h < 7 {
+    if !(7..22).contains(&h) {
         return true;
     }
     let Some(dur) = duration_secs else {
@@ -773,7 +771,8 @@ fn cultist_window_overlaps(game_time: NaiveDateTime, factor: f64, duration_secs:
         return false;
     }
     let game_secs_remaining = dur * factor;
-    let secs_since_midnight = (h * 3600 + game_time.time().minute() * 60 + game_time.time().second()) as f64;
+    let secs_since_midnight =
+        (h * 3600 + game_time.time().minute() * 60 + game_time.time().second()) as f64;
     let secs_until_22 = (22.0 * 3600.0) - secs_since_midnight;
     game_secs_remaining >= secs_until_22
 }
@@ -791,7 +790,6 @@ struct ReaderSession {
     cursors: HashMap<String, FileCursor>,
     events: Vec<LogEvent>,
     seen_keys: HashSet<String>,
-    has_ai_data: bool,
 }
 
 impl ReaderSession {
@@ -801,7 +799,6 @@ impl ReaderSession {
             cursors: HashMap::new(),
             events: Vec::new(),
             seen_keys: HashSet::new(),
-            has_ai_data: false,
         }
     }
 
@@ -809,7 +806,6 @@ impl ReaderSession {
         self.cursors.clear();
         self.events.clear();
         self.seen_keys.clear();
-        self.has_ai_data = false;
     }
 }
 
@@ -845,7 +841,6 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
         if matches!(ev.kind, EventKind::Match) {
             if let Some(cur) = raids.last_mut() {
                 cur.ended = true;
-                cur.ended_at = Some(ev.time);
             }
             pending_deaths.clear();
             active_profiles.clear();
@@ -866,18 +861,26 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
         match ev.kind {
             EventKind::PmcProfileTaken => {
                 if !cur.ended {
+                    cur.has_ai_data = true;
                     difficulty_profiles.insert((ev.evidence.file.clone(), ev.value.clone()), ev);
                 }
             }
             EventKind::PmcDifficultySpawn => {
                 if !cur.ended {
-                    if let Some(prof) = difficulty_profiles.remove(&(ev.evidence.file.clone(), ev.id.clone())) {
+                    cur.has_ai_data = true;
+                    if let Some(prof) =
+                        difficulty_profiles.remove(&(ev.evidence.file.clone(), ev.id.clone()))
+                    {
                         let dt = (ev.time - prof.time).num_milliseconds();
-                        if dt >= 0 && dt <= 2000 && ev.evidence.line > prof.evidence.line && ev.evidence.line - prof.evidence.line <= 64 {
+                        if (0..=2000).contains(&dt)
+                            && ev.evidence.line > prof.evidence.line
+                            && ev.evidence.line - prof.evidence.line <= 64
+                        {
                             let assoc = (ev.value.clone(), ev.extra.to_ascii_lowercase());
                             if let Some(prev) = profile_difficulties.get(&prof.id) {
                                 if !prev.0.eq_ignore_ascii_case(&assoc.0) || prev.1 != assoc.1 {
-                                    profile_difficulties.insert(prof.id.clone(), (String::new(), String::new()));
+                                    profile_difficulties
+                                        .insert(prof.id.clone(), (String::new(), String::new()));
                                     for pmc in cur.pmcs.values_mut() {
                                         for inst in &mut pmc.instances {
                                             if inst.profile.eq_ignore_ascii_case(&prof.id) {
@@ -894,28 +897,29 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                 }
             }
             EventKind::GameTime => {
-                if !cur.ended && cur.game_date_time.is_none() {
-                    if let Ok(gt) = NaiveDateTime::parse_from_str(&ev.value, "%m/%d/%Y %H:%M:%S") {
-                        cur.game_date_time = Some(gt);
-                        if let Ok(factor) = ev.extra.parse::<f64>() {
-                            if factor > 0.0 {
-                                cur.game_time_factor = factor;
-                            }
-                        }
+                if !cur.ended
+                    && cur.game_date_time.is_none()
+                    && let Ok(gt) = NaiveDateTime::parse_from_str(&ev.value, "%m/%d/%Y %H:%M:%S")
+                {
+                    cur.game_date_time = Some(gt);
+                    if let Ok(factor) = ev.extra.parse::<f64>()
+                        && factor > 0.0
+                    {
+                        cur.game_time_factor = factor;
                     }
                 }
             }
             EventKind::RaidTimer => {
-                if !cur.ended && cur.raid_duration_secs.is_none() {
-                    if let Ok(secs) = ev.value.parse::<f64>() {
-                        cur.raid_duration_secs = Some(secs);
-                    }
+                if !cur.ended
+                    && cur.raid_duration_secs.is_none()
+                    && let Ok(secs) = ev.value.parse::<f64>()
+                {
+                    cur.raid_duration_secs = Some(secs);
                 }
             }
             EventKind::Map => {
                 let mut parts = ev.value.splitn(2, '|');
                 let norm_map = parts.next().unwrap_or("").to_string();
-                let raw_map = parts.next().unwrap_or("").to_string();
 
                 let is_scene = ev.extra == "scene";
                 let is_count0 = ev.id == "count0";
@@ -938,7 +942,6 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
 
                 if raid_changed || map_changed {
                     cur.ended = true;
-                    cur.ended_at = Some(ev.time);
                     pending_deaths.clear();
                     active_profiles.clear();
                     last_hit_by_bot.clear();
@@ -953,22 +956,16 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                 if is_scene {
                     active_cur.scene_map_id = norm_map.clone();
                     active_cur.map_id = norm_map;
-                    active_cur.raw_map = raw_map;
                 } else {
                     active_cur.pool_map_id = norm_map.clone();
                     if active_cur.scene_map_id.is_empty() {
                         active_cur.map_id = norm_map;
-                        active_cur.raw_map = raw_map;
                     }
                     active_cur.raid_id = ev.extra.clone();
                 }
             }
-            EventKind::Start => {
-                cur.started = Some(ev.time);
-            }
             EventKind::End => {
                 cur.ended = true;
-                cur.ended_at = Some(ev.time);
                 pending_deaths.clear();
                 active_profiles.clear();
                 last_hit_by_bot.clear();
@@ -985,7 +982,7 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                 }
             }
             EventKind::LocalPlayer => {
-                if !cur.ended {
+                if !cur.ended && (ev.id == "1" || local_player.is_empty()) {
                     local_player = ev.value.clone();
                 }
             }
@@ -996,14 +993,19 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
             }
             EventKind::Dispose => {
                 if !cur.ended {
+                    cur.has_ai_data = true;
                     pending_deaths.insert(ev.evidence.file.clone(), ev);
                 }
             }
             EventKind::Died => {
                 if !cur.ended {
+                    cur.has_ai_data = true;
                     if let Some(disposal) = pending_deaths.remove(&ev.evidence.file) {
                         let dt = (ev.time - disposal.time).num_milliseconds();
-                        if dt >= 0 && dt <= 1000 && ev.evidence.line > disposal.evidence.line && ev.evidence.line - disposal.evidence.line <= 64 {
+                        if (0..=1000).contains(&dt)
+                            && ev.evidence.line > disposal.evidence.line
+                            && ev.evidence.line - disposal.evidence.line <= 64
+                        {
                             let is_my_kill = !local_player.is_empty()
                                 && last_hit_by_bot
                                     .get(&disposal.bot_id)
@@ -1014,7 +1016,8 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                             }
                             last_hit_by_bot.remove(&disposal.bot_id);
 
-                            let expected_profile = active_profiles.get(&disposal.bot_id).cloned().unwrap_or_default();
+                            let expected_profile =
+                                active_profiles.get(&disposal.bot_id).cloned().unwrap_or_default();
                             let death_pos = parse_vec3(&ev.extra);
 
                             let mut candidates = cur
@@ -1026,14 +1029,14 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                                         && inst.profile == expected_profile
                                 })
                                 .collect::<Vec<_>>();
-                            candidates.sort_by(|a, b| b.spawned_at.cmp(&a.spawned_at));
+                            candidates.sort_by_key(|a| std::cmp::Reverse(a.spawned_at));
 
-                            if let Some(inst) = candidates.into_iter().next() {
-                                if inst.died_at.is_none() {
-                                    inst.died_at = Some(ev.time);
-                                    inst.death_pos = death_pos;
-                                    inst.killed_by_me = is_my_kill;
-                                }
+                            if let Some(inst) = candidates.into_iter().next()
+                                && inst.died_at.is_none()
+                            {
+                                inst.died_at = Some(ev.time);
+                                inst.death_pos = death_pos;
+                                inst.killed_by_me = is_my_kill;
                             }
                         }
                     }
@@ -1043,21 +1046,18 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                 if cur.ended {
                     continue;
                 }
+                cur.has_ai_data = true;
                 let planned = ev.extra == "True";
                 if is_pmc(&ev.value) {
-                    let entry = cur.pmcs.entry(ev.value.clone()).or_insert_with(|| PmcTracker {
-                        role: ev.value.clone(),
-                        ..Default::default()
-                    });
+                    let entry = cur.pmcs.entry(ev.value.clone()).or_default();
                     if planned {
                         entry.planned_waves += 1;
-                    } else {
-                        entry.not_planned_waves += 1;
                     }
                 } else if ev.value.eq_ignore_ascii_case("infectedTagilla") {
                     cur.infected_tagilla.spawn_chance = ev.spawn_chance;
                     if cur.infected_tagilla.status != "Confirmed" {
-                        cur.infected_tagilla.status = if planned { "Planned" } else { "NotPlanned" }.to_string();
+                        cur.infected_tagilla.status =
+                            if planned { "Planned" } else { "NotPlanned" }.to_string();
                         cur.infected_tagilla.at = Some(ev.time);
                     }
                 } else if is_boss(&ev.value) {
@@ -1073,7 +1073,8 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                             ..Default::default()
                         });
                         if tracker.status != "Confirmed" {
-                            tracker.status = if planned { "Planned" } else { "NotPlanned" }.to_string();
+                            tracker.status =
+                                if planned { "Planned" } else { "NotPlanned" }.to_string();
                             tracker.at = Some(ev.time);
                             tracker.spawn_chance = ev.spawn_chance;
                         }
@@ -1084,6 +1085,7 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                 if cur.ended {
                     continue;
                 }
+                cur.has_ai_data = true;
                 let instance_profile = if ev.id.is_empty() {
                     ev.time.to_string()
                 } else {
@@ -1097,16 +1099,16 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                 let spawn_pos = parse_vec3(&ev.extra);
 
                 if is_pmc(&ev.value) {
-                    let entry = cur.pmcs.entry(ev.value.clone()).or_insert_with(|| PmcTracker {
-                        role: ev.value.clone(),
-                        ..Default::default()
-                    });
+                    let entry = cur.pmcs.entry(ev.value.clone()).or_default();
                     if !entry.instances.iter().any(|i| i.profile == instance_profile) {
                         let diff = profile_difficulties
                             .get(&instance_profile)
                             .and_then(|(r, d)| {
                                 if r.eq_ignore_ascii_case(&ev.value)
-                                    && matches!(d.as_str(), "easy" | "normal" | "hard" | "impossible")
+                                    && matches!(
+                                        d.as_str(),
+                                        "easy" | "normal" | "hard" | "impossible"
+                                    )
                                 {
                                     Some(d.clone())
                                 } else {
@@ -1129,7 +1131,9 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                             killed_by_me: false,
                         });
                     }
-                } else if ev.value.eq_ignore_ascii_case("assault") || ev.value.eq_ignore_ascii_case("assaultGroup") {
+                } else if ev.value.eq_ignore_ascii_case("assault")
+                    || ev.value.eq_ignore_ascii_case("assaultGroup")
+                {
                     if !cur.scavs.iter().any(|i| i.profile == instance_profile) {
                         cur.scavs.push(AiInstance {
                             profile: instance_profile,
@@ -1166,7 +1170,12 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                     if cur.infected_tagilla.at.is_none() {
                         cur.infected_tagilla.at = Some(ev.time);
                     }
-                    if !cur.infected_tagilla.instances.iter().any(|i| i.profile == instance_profile) {
+                    if !cur
+                        .infected_tagilla
+                        .instances
+                        .iter()
+                        .any(|i| i.profile == instance_profile)
+                    {
                         cur.infected_tagilla.instances.push(AiInstance {
                             profile: instance_profile,
                             bot_id: ev.bot_id.clone(),
@@ -1182,7 +1191,11 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                         });
                     }
                 } else if ev.value.eq_ignore_ascii_case("infectedScreamer") {
-                    if !cur.infected_screamer.iter().any(|i| i.profile == instance_profile) {
+                    if !cur
+                        .infected_screamer
+                        .iter()
+                        .any(|i| i.profile == instance_profile)
+                    {
                         cur.infected_screamer.push(AiInstance {
                             profile: instance_profile,
                             bot_id: ev.bot_id.clone(),
@@ -1294,34 +1307,52 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                     }
                 }
             }
-            EventKind::Match | EventKind::Zone => {}
+            EventKind::Zone => {
+                if !cur.ended {
+                    cur.has_ai_data = true;
+                }
+            }
+            EventKind::Match | EventKind::Start => {}
         }
     }
 
-    let boundaries: Vec<NaiveDateTime> = raids.iter().map(|r| r.boundary).collect();
-    for (idx, raid) in raids.iter_mut().enumerate() {
-        let next_boundary = boundaries.get(idx + 1).copied();
-
-        if let Some(gt) = raid.game_date_time {
-            if let Some(cultist) = raid.bosses.get_mut("sectantPriest") {
-                if cultist.status == "Planned"
-                    && !cultist_window_overlaps(gt, raid.game_time_factor, raid.raid_duration_secs)
-                {
-                    cultist.status = "NotPlanned".to_string();
-                }
-            }
+    for raid in &mut raids {
+        if let Some(gt) = raid.game_date_time
+            && let Some(cultist) = raid.bosses.get_mut("sectantPriest")
+            && cultist.status == "Planned"
+            && !cultist_window_overlaps(gt, raid.game_time_factor, raid.raid_duration_secs)
+        {
+            cultist.status = "NotPlanned".to_string();
         }
+    }
 
-        for boss in raid.bosses.values_mut() {
-            if boss.status != "Confirmed" {
+    if !raids.is_empty() {
+        let mut boss_zones: HashMap<(usize, String), HashSet<String>> = HashMap::new();
+        let mut btr_zones: HashMap<usize, HashSet<String>> = HashMap::new();
+        let mut r_idx = 0usize;
+
+        for ev in &ordered {
+            if ev.time < raids[0].boundary {
                 continue;
             }
-            let mut zones = HashSet::new();
-            for ev in &ordered {
-                if !matches!(ev.kind, EventKind::Zone) || !ev.value.eq_ignore_ascii_case(&boss.role) {
-                    continue;
+            while r_idx + 1 < raids.len() && ev.time >= raids[r_idx + 1].boundary {
+                r_idx += 1;
+            }
+            if !matches!(ev.kind, EventKind::Zone) {
+                continue;
+            }
+            let raid = &raids[r_idx];
+            if ev.value.eq_ignore_ascii_case("shooterBTR") {
+                if let Some(btr_inst) = raid.btr.first()
+                    && !ev.bot_id.is_empty()
+                    && ev.bot_id == btr_inst.bot_id
+                {
+                    btr_zones.entry(r_idx).or_default().insert(ev.extra.clone());
                 }
-                if ev.time < raid.boundary || next_boundary.is_some_and(|nb| ev.time >= nb) {
+                continue;
+            }
+            for (role_key, boss) in &raid.bosses {
+                if boss.status != "Confirmed" || !ev.value.eq_ignore_ascii_case(&boss.role) {
                     continue;
                 }
                 let matches_bot = if !ev.bot_id.is_empty() {
@@ -1330,10 +1361,18 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                     boss.at.is_some_and(|at| (ev.time - at).num_seconds().abs() <= 2)
                 };
                 if matches_bot {
-                    zones.insert(ev.extra.clone());
+                    boss_zones
+                        .entry((r_idx, role_key.clone()))
+                        .or_default()
+                        .insert(ev.extra.clone());
                 }
             }
-            if zones.len() == 1 {
+        }
+
+        for ((idx, role_key), zones) in boss_zones {
+            if zones.len() == 1
+                && let Some(boss) = raids[idx].bosses.get_mut(&role_key)
+            {
                 let z = zones.into_iter().next().unwrap();
                 boss.zone = z.clone();
                 for inst in &mut boss.instances {
@@ -1342,20 +1381,10 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
             }
         }
 
-        if let Some(btr_inst) = raid.btr.first_mut() {
-            let mut zones = HashSet::new();
-            for ev in &ordered {
-                if !matches!(ev.kind, EventKind::Zone) || !ev.value.eq_ignore_ascii_case("shooterBTR") {
-                    continue;
-                }
-                if ev.time < raid.boundary || next_boundary.is_some_and(|nb| ev.time >= nb) {
-                    continue;
-                }
-                if !ev.bot_id.is_empty() && ev.bot_id == btr_inst.bot_id {
-                    zones.insert(ev.extra.clone());
-                }
-            }
-            if zones.len() == 1 {
+        for (idx, zones) in btr_zones {
+            if zones.len() == 1
+                && let Some(btr_inst) = raids[idx].btr.first_mut()
+            {
                 btr_inst.zone = zones.into_iter().next().unwrap();
             }
         }
@@ -1492,7 +1521,10 @@ fn estimate_btr(raid: &RaidState, now: NaiveDateTime) -> Option<(BtrStatusDto, S
         return Some((
             BtrStatusDto {
                 summary: "승객 지정 경로 이동 중 (목적지 확인 불가)".to_string(),
-                detail: format!("택시 이용 {} · 자동 순환 추정 일시 중지", taxi_at.format("%H:%M:%S")),
+                detail: format!(
+                    "택시 이용 {} · 자동 순환 추정 일시 중지",
+                    taxi_at.format("%H:%M:%S")
+                ),
                 phase: "taxi".to_string(),
             },
             format!("taxi|{}", latest.format("%H:%M:%S")),
@@ -1501,11 +1533,25 @@ fn estimate_btr(raid: &RaidState, now: NaiveDateTime) -> Option<(BtrStatusDto, S
 
     let is_route2 = signals.len() >= 3 && (signals[2] - signals[1]).num_seconds() < 210;
     if is_route2 {
-        let stops = ["checkpoint", "sawmill", "junction", "oldSawmill", "trainDepot", "emercomBase"];
+        let stops = [
+            "checkpoint",
+            "sawmill",
+            "junction",
+            "oldSawmill",
+            "trainDepot",
+            "emercomBase",
+        ];
         let travel = [40, 30, 90, 55, 110, 90];
         let idx = (signals.len() - 1) % stops.len();
         let next_idx = (idx + 1) % stops.len();
-        return Some(woods_leg(stops[idx], stops[next_idx], travel[idx], latest, now, "r2"));
+        return Some(woods_leg(
+            stops[idx],
+            stops[next_idx],
+            travel[idx],
+            latest,
+            now,
+            "r2",
+        ));
     }
 
     if signals.len() == 1 {
@@ -1547,19 +1593,53 @@ fn estimate_btr(raid: &RaidState, now: NaiveDateTime) -> Option<(BtrStatusDto, S
 
 fn default_bosses_for_map(map_id: &str) -> &'static [&'static str] {
     match map_id {
-        "customs" => &["bossBully", "bossPartisan", "bossKnight", "followerBigPipe", "followerBirdEye", "sectantPriest"],
-        "woods" => &["bossKojaniy", "bossPartisan", "bossKnight", "followerBigPipe", "followerBirdEye", "sectantPriest"],
-        "shoreline" => &["bossSanitar", "bossPartisan", "bossKnight", "followerBigPipe", "followerBirdEye", "sectantPriest"],
+        "customs" => &[
+            "bossBully",
+            "bossPartisan",
+            "bossKnight",
+            "followerBigPipe",
+            "followerBirdEye",
+            "sectantPriest",
+        ],
+        "woods" => &[
+            "bossKojaniy",
+            "bossPartisan",
+            "bossKnight",
+            "followerBigPipe",
+            "followerBirdEye",
+            "sectantPriest",
+        ],
+        "shoreline" => &[
+            "bossSanitar",
+            "bossPartisan",
+            "bossKnight",
+            "followerBigPipe",
+            "followerBirdEye",
+            "sectantPriest",
+        ],
         "interchange" => &["bossKilla", "bossTagilla"],
         "reserve" => &["bossGluhar"],
-        "lighthouse" => &["bossZryachiy", "bossPartisan", "bossKnight", "followerBigPipe", "followerBirdEye"],
+        "lighthouse" => &[
+            "bossZryachiy",
+            "bossPartisan",
+            "bossKnight",
+            "followerBigPipe",
+            "followerBirdEye",
+        ],
+        "streets-of-tarkov" => &[
+            "bossBoar",
+            "bossKolontay",
+            "bossPartisan",
+            "sectantPriest",
+        ],
         "factory" => &["bossTagilla", "sectantPriest"],
         "the-labyrinth" => &["bossTagillaAgro", "bossKillaAgro"],
         _ => &[],
     }
 }
 
-fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> (RaidSnapshotDto, String) {
+fn build_snapshot(raid: &RaidState) -> (RaidSnapshotDto, String) {
+    let has_ai_data = raid.has_ai_data;
     let mut bosses = Vec::new();
     let mut seen_boss_roles = HashSet::new();
 
@@ -1598,8 +1678,18 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> (RaidSnapshotDto, Stri
     }
 
     if raid.infected_tagilla.status != "Unknown" && raid.infected_tagilla.status != "NotPlanned" {
-        let alive_count = raid.infected_tagilla.instances.iter().filter(|i| i.died_at.is_none()).count();
-        let dead_count = raid.infected_tagilla.instances.iter().filter(|i| i.died_at.is_some()).count();
+        let alive_count = raid
+            .infected_tagilla
+            .instances
+            .iter()
+            .filter(|i| i.died_at.is_none())
+            .count();
+        let dead_count = raid
+            .infected_tagilla
+            .instances
+            .iter()
+            .filter(|i| i.died_at.is_some())
+            .count();
         bosses.push(BossSummaryDto {
             role: "infectedTagilla".to_string(),
             name_ko: korean_role_name("infectedTagilla"),
@@ -1619,35 +1709,48 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> (RaidSnapshotDto, Stri
             "NotPlanned" => 3,
             _ => 4,
         };
-        rank(&a.status).cmp(&rank(&b.status)).then_with(|| a.name_ko.cmp(&b.name_ko))
+        rank(&a.status)
+            .cmp(&rank(&b.status))
+            .then_with(|| a.name_ko.cmp(&b.name_ko))
     });
 
     let pmc_all: Vec<&AiInstance> = raid.pmcs.values().flat_map(|p| p.instances.iter()).collect();
     let pmc_alive = pmc_all.iter().filter(|i| i.died_at.is_none()).count();
     let pmc_dead = pmc_all.len() - pmc_alive;
     let pmc_planned_waves: usize = raid.pmcs.values().map(|p| p.planned_waves).sum();
-    let pmc_easy_alive = pmc_all.iter().filter(|i| i.died_at.is_none() && i.pmc_difficulty == "easy").count();
-    let pmc_normal_alive = pmc_all.iter().filter(|i| i.died_at.is_none() && i.pmc_difficulty == "normal").count();
-    let pmc_hard_alive = pmc_all.iter().filter(|i| i.died_at.is_none() && i.pmc_difficulty == "hard").count();
-    let pmc_impossible_alive = pmc_all.iter().filter(|i| i.died_at.is_none() && i.pmc_difficulty == "impossible").count();
+    let pmc_easy_alive = pmc_all
+        .iter()
+        .filter(|i| i.died_at.is_none() && i.pmc_difficulty == "easy")
+        .count();
+    let pmc_normal_alive = pmc_all
+        .iter()
+        .filter(|i| i.died_at.is_none() && i.pmc_difficulty == "normal")
+        .count();
+    let pmc_hard_alive = pmc_all
+        .iter()
+        .filter(|i| i.died_at.is_none() && i.pmc_difficulty == "hard")
+        .count();
+    let pmc_impossible_alive = pmc_all
+        .iter()
+        .filter(|i| i.died_at.is_none() && i.pmc_difficulty == "impossible")
+        .count();
 
-    let scav_alive = raid.scavs.iter().filter(|i| i.died_at.is_none()).count();
-    let scav_dead = raid.scavs.len() - scav_alive;
+    let scav_alive = raid
+        .scavs
+        .iter()
+        .chain(raid.infected_screamer.iter())
+        .filter(|i| i.died_at.is_none())
+        .count();
+    let scav_dead = (raid.scavs.len() + raid.infected_screamer.len()) - scav_alive;
 
     let sniper_alive = raid.snipers.iter().filter(|i| i.died_at.is_none()).count();
     let sniper_dead = raid.snipers.len() - sniper_alive;
 
-    // 스폰된 특수 AI를 진영별로 동적 집계 (블랙 디비전, 러시아군, 로그, 레이더, 민간인 등)
     let mut group_map: HashMap<String, FactionCounterDto> = HashMap::new();
-    let mut special_alive = 0usize;
-    let mut special_dead = 0usize;
-
     for (role, list) in &raid.special_ais {
         let (_, gkey, glabel) = special_category_and_group(role);
         let a = list.iter().filter(|i| i.died_at.is_none()).count();
         let d = list.len() - a;
-        special_alive += a;
-        special_dead += d;
 
         let entry = group_map.entry(gkey.clone()).or_insert_with(|| FactionCounterDto {
             key: gkey,
@@ -1660,27 +1763,31 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> (RaidSnapshotDto, Stri
     }
 
     let mut special_groups: Vec<FactionCounterDto> = group_map.into_values().collect();
-    special_groups.sort_by(|a, b| (b.alive + b.dead).cmp(&(a.alive + a.dead)).then_with(|| a.label.cmp(&b.label)));
+    special_groups.sort_by(|a, b| {
+        (b.alive + b.dead)
+            .cmp(&(a.alive + a.dead))
+            .then_with(|| a.label.cmp(&b.label))
+    });
 
     let mut markers = Vec::new();
     let mut feed_raw: Vec<(NaiveDateTime, FeedEventDto)> = Vec::new();
 
     for b in raid.bosses.values() {
-        if b.status == "Planned" {
-            if let Some(at) = b.at {
-                let chance_txt = b.spawn_chance.map(|c| format!(" ({c}%)")).unwrap_or_default();
-                feed_raw.push((
-                    at,
-                    FeedEventDto {
-                        id: format!("pl_{}", b.role),
-                        time: at.format("%H:%M:%S").to_string(),
-                        kind: "plan".to_string(),
-                        category: "boss".to_string(),
-                        text: format!("{} 스폰 예정{chance_txt}", korean_role_name(&b.role)),
-                        killed_by_me: false,
-                    },
-                ));
-            }
+        if b.status == "Planned"
+            && let Some(at) = b.at
+        {
+            let chance_txt = b.spawn_chance.map(|c| format!(" ({c}%)")).unwrap_or_default();
+            feed_raw.push((
+                at,
+                FeedEventDto {
+                    id: format!("pl_{}", b.role),
+                    time: at.format("%H:%M:%S").to_string(),
+                    kind: "plan".to_string(),
+                    category: "boss".to_string(),
+                    text: format!("{} 스폰 예정{chance_txt}", korean_role_name(&b.role)),
+                    killed_by_me: false,
+                },
+            ));
         }
     }
 
@@ -1701,7 +1808,6 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> (RaidSnapshotDto, Stri
             markers.push(AiMarkerDto {
                 id: format!("{}_{}", inst.category, inst.profile),
                 category: inst.category.to_string(),
-                role: inst.role.clone(),
                 label: label.clone(),
                 difficulty: inst.pmc_difficulty.clone(),
                 alive,
@@ -1742,7 +1848,7 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> (RaidSnapshotDto, Stri
         }
     }
 
-    feed_raw.sort_by(|a, b| b.0.cmp(&a.0));
+    feed_raw.sort_by_key(|a| std::cmp::Reverse(a.0));
     let feed = feed_raw.into_iter().take(35).map(|(_, f)| f).collect();
 
     let now_local = Local::now().naive_local();
@@ -1763,7 +1869,6 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> (RaidSnapshotDto, Stri
         raid_key: raid.key.clone(),
         map_id: raid.map_id.clone(),
         pool_map_id: raid.pool_map_id.clone(),
-        raid_started: raid.started.is_some(),
         raid_ended: raid.ended,
         has_ai_data,
         diagnostic,
@@ -1782,8 +1887,6 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> (RaidSnapshotDto, Stri
             scav_dead,
             sniper_alive,
             sniper_dead,
-            special_alive,
-            special_dead,
             player_kills: raid.player_kills,
         },
         markers,
@@ -1801,10 +1904,10 @@ fn find_latest_session_dir(logs_dir: &Path, session_re: &Regex) -> Option<PathBu
     for entry in entries.flatten() {
         let p = entry.path();
         if p.is_dir() {
-            if let Some(st) = session_time(&p, session_re) {
-                if best_session.as_ref().map_or(true, |(bt, _)| st > *bt) {
-                    best_session = Some((st, p));
-                }
+            if let Some(st) = session_time(&p, session_re)
+                && best_session.as_ref().is_none_or(|(bt, _)| st > *bt)
+            {
+                best_session = Some((st, p));
             }
         } else if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("log") {
             has_direct_logs = true;
@@ -1825,7 +1928,7 @@ fn find_latest_session_dir(logs_dir: &Path, session_re: &Regex) -> Option<PathBu
                 let t = fs::metadata(&p)
                     .and_then(|m| m.modified())
                     .unwrap_or(SystemTime::UNIX_EPOCH);
-                if latest_mtime.as_ref().map_or(true, |(bt, _)| t > *bt) {
+                if latest_mtime.as_ref().is_none_or(|(bt, _)| t > *bt) {
                     latest_mtime = Some((t, p));
                 }
             }
@@ -1861,6 +1964,7 @@ pub fn spawn_raid_tracker(
         let matchers = Matchers::new();
         let mut reader = ReaderSession::new();
         let mut tracked_logs_dir: Option<PathBuf> = None;
+        let mut cached_latest_raid: Option<RaidState> = None;
         let mut last_emitted_map_key: Option<(String, String)> = None;
         let mut last_btr_key = String::new();
         let mut last_btr_tick = Instant::now();
@@ -1884,6 +1988,7 @@ pub fn spawn_raid_tracker(
 
             let Some(base_logs) = logs_dir else {
                 tracked_logs_dir = None;
+                cached_latest_raid = None;
                 reader.reset();
                 reader.session_dir.clear();
                 pending_emit = false;
@@ -1903,6 +2008,7 @@ pub fn spawn_raid_tracker(
 
             if tracked_logs_dir.as_ref() != Some(&base_logs) || force_rescan {
                 tracked_logs_dir = Some(base_logs.clone());
+                cached_latest_raid = None;
                 reader.reset();
                 reader.session_dir.clear();
                 last_emitted_map_key = None;
@@ -1918,6 +2024,7 @@ pub fn spawn_raid_tracker(
             };
             let session_str = session_path.to_string_lossy().to_string();
             if session_str != reader.session_dir {
+                cached_latest_raid = None;
                 reader.reset();
                 reader.session_dir = session_str.clone();
                 last_emitted_map_key = None;
@@ -1972,6 +2079,7 @@ pub fn spawn_raid_tracker(
             });
 
             if need_replay {
+                cached_latest_raid = None;
                 reader.reset();
                 reader.session_dir = session_str.clone();
                 pending_emit = false;
@@ -2052,13 +2160,6 @@ pub fn spawn_raid_tracker(
                     if let Some(ts) = parse_line_timestamp(line) {
                         cursor.last_ts = Some(ts);
                     }
-                    if line.contains("|aiData|")
-                        && (line.contains("|Trace|")
-                            || line.contains("Init Boss wave:")
-                            || line.contains("Bot activate"))
-                    {
-                        reader.has_ai_data = true;
-                    }
                     if let Some(ev) = matchers.parse_line(
                         line,
                         &file_key,
@@ -2096,9 +2197,12 @@ pub fn spawn_raid_tracker(
                 !last_btr_key.is_empty() && last_btr_tick.elapsed() >= Duration::from_secs(2);
 
             if effective_changed || !first_poll_done || btr_timer_due {
-                let raids = rebuild_raids(&reader.events, &reader.session_dir);
-                if let Some(latest_raid) = raids.last() {
-                    let (snapshot, btr_key) = build_snapshot(latest_raid, reader.has_ai_data);
+                if effective_changed || !first_poll_done {
+                    cached_latest_raid = rebuild_raids(&reader.events, &reader.session_dir).pop();
+                }
+
+                if let Some(latest_raid) = cached_latest_raid.as_ref() {
+                    let (snapshot, btr_key) = build_snapshot(latest_raid);
                     let btr_changed = btr_key != last_btr_key;
                     if btr_timer_due {
                         last_btr_tick = Instant::now();

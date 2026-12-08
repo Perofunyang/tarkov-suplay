@@ -9,7 +9,6 @@ export interface MapLayerConfig {
   tilePath: string | null;
   show: boolean;
   minHeight: number | null;
-  maxHeight: number | null;
   extents: MapExtent[];
 }
 

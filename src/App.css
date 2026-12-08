@@ -16,7 +16,7 @@ body,
   height: 100%;
   box-sizing: border-box;
   border-radius: 10px;
-  overflow: hidden; /* 둥근 테두리 바깥으로 지도나 배경이 삐져나오지 않도록 클리핑 */
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   transition: background-color 0.15s ease, border-color 0.15s ease;
@@ -32,6 +32,10 @@ body,
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
+.overlay-container.compact-mode {
+  height: auto !important;
+}
+
 .drag-bar {
   padding: 6px 10px;
   font-size: 11px;
@@ -45,7 +49,6 @@ body,
   align-items: center;
 }
 
-/* 글씨 span이 클릭을 가로채지 못하도록 해서 상단 바 전체가 드래그되게 함 */
 .drag-bar > * {
   pointer-events: none;
 }
@@ -93,9 +96,20 @@ body,
   background: #364154;
 }
 
+.tool-btn.primary {
+  background: rgba(212, 168, 83, 0.25);
+  border-color: rgba(212, 168, 83, 0.85);
+  color: #fef08a;
+}
+
 .tool-btn.warn {
   border-color: rgba(245, 158, 11, 0.7);
   color: #fbbf24;
+}
+
+.tool-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .status-bar {
@@ -186,17 +200,8 @@ body,
   cursor: grab;
 }
 
-.map-viewport.dragging {
-  cursor: grabbing;
-}
-
 .play-mode .map-viewport {
   cursor: default;
-}
-
-.svg-inner {
-  width: 100%;
-  height: 100%;
 }
 
 .map-status {
@@ -286,6 +291,11 @@ body,
   gap: 4px;
 }
 
+.hud-actions {
+  display: flex;
+  gap: 4px;
+}
+
 .cnt-pill {
   font-size: 10px;
   font-weight: 600;
@@ -297,8 +307,38 @@ body,
 }
 
 .cnt-pill.pmc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: #ddd6fe;
   border-color: rgba(167, 139, 250, 0.45);
+}
+
+.pmc-diff-tag {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(15, 23, 42, 0.7);
+}
+
+.pmc-diff-tag.diff-imp {
+  background: rgba(220, 38, 38, 0.55);
+  color: #fef08a;
+  border: 1px solid rgba(248, 113, 113, 0.85);
+}
+
+.pmc-diff-tag.diff-hard {
+  background: rgba(168, 85, 247, 0.35);
+  color: #f3e8ff;
+}
+
+.pmc-diff-tag.diff-norm {
+  color: #cbd5e1;
+}
+
+.pmc-diff-tag.diff-easy {
+  color: #94a3b8;
 }
 
 .cnt-pill.scav {
@@ -306,14 +346,38 @@ body,
   border-color: rgba(250, 204, 21, 0.35);
 }
 
-.cnt-pill.special {
-  color: #a5f3fc;
-  border-color: rgba(34, 211, 238, 0.4);
+.cnt-pill.sniper {
+  color: #fed7aa;
+  border-color: rgba(251, 146, 60, 0.45);
 }
 
 .cnt-pill.kills {
   color: #fda4af;
   border-color: rgba(244, 63, 94, 0.45);
+}
+
+.cnt-pill.faction-blackdiv {
+  background: rgba(17, 24, 39, 0.92);
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.75);
+}
+
+.cnt-pill.faction-vsrf {
+  background: rgba(20, 83, 45, 0.55);
+  color: #bbf7d0;
+  border-color: rgba(34, 197, 94, 0.55);
+}
+
+.cnt-pill.faction-civilian {
+  background: rgba(51, 65, 85, 0.7);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+.cnt-pill.faction-rogue,
+.cnt-pill.faction-raider {
+  color: #a5f3fc;
+  border-color: rgba(34, 211, 238, 0.45);
 }
 
 .hud-feed-btn {
@@ -330,6 +394,48 @@ body,
   background: rgba(212, 168, 83, 0.28);
   border-color: rgba(212, 168, 83, 0.8);
   color: #fef08a;
+}
+
+.btr-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  background: rgba(30, 58, 138, 0.35);
+  border: 1px solid rgba(96, 165, 250, 0.55);
+  color: #dbeafe;
+}
+
+.btr-bar.phase-ready,
+.btr-bar.phase-moving {
+  border-color: rgba(56, 189, 248, 0.85);
+}
+
+.btr-bar.phase-taxi {
+  background: rgba(120, 53, 15, 0.4);
+  border-color: rgba(251, 191, 36, 0.7);
+  color: #fef3c7;
+}
+
+.btr-badge {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #2563eb;
+  color: #fff;
+}
+
+.btr-text {
+  font-weight: 600;
+}
+
+.btr-detail {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: #93c5fd;
 }
 
 .hud-boss-row {
@@ -362,6 +468,18 @@ body,
   border: 1px solid rgba(148, 163, 184, 0.45);
   color: #94a3b8;
   text-decoration: line-through;
+}
+
+.boss-chip.not-planned {
+  background: rgba(30, 41, 59, 0.5);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #94a3b8;
+}
+
+.boss-chip.unknown {
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px dashed rgba(148, 163, 184, 0.4);
+  color: #cbd5e1;
 }
 
 .hud-filter-row {
@@ -432,6 +550,85 @@ body,
   font-family: monospace;
 }
 
+/* ===== Live Kill / Spawn Toast Popups ===== */
+.toast-stack {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1050;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+  max-width: 75%;
+}
+
+.compact-toast-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.toast-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(12, 16, 24, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #e2e8f0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  animation: toastSlideIn 0.18s ease-out;
+}
+
+.compact-toast-stack .toast-item {
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+
+.toast-item.kind-death {
+  border-color: rgba(248, 113, 113, 0.75);
+  color: #fecaca;
+}
+
+.toast-item.kind-death.my-kill {
+  background: rgba(30, 22, 8, 0.9);
+  border-color: rgba(250, 204, 21, 0.95);
+  color: #fef08a;
+}
+
+.toast-item.kind-spawn.cat-boss,
+.toast-item.kind-plan {
+  border-color: rgba(251, 146, 60, 0.85);
+  color: #fed7aa;
+}
+
+.toast-time {
+  font-size: 10px;
+  color: #94a3b8;
+  font-family: monospace;
+}
+
+.compact-toast-stack .toast-time {
+  font-size: 11px;
+}
+
+@keyframes toastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 /* ===== Map AI Pins (Alive & Dead X) ===== */
 .ai-pin-wrapper {
   background: transparent;
@@ -466,13 +663,72 @@ body,
 }
 
 .ai-pin-alive.cat-pmc {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 900;
+  color: #fff;
   background: #a855f7;
   border-color: #f5d0fe;
+}
+
+.ai-pin-alive.cat-pmc.diff-easy {
+  width: 8px;
+  height: 8px;
+  background: #c084fc;
+  opacity: 0.85;
+}
+
+.ai-pin-alive.cat-pmc.diff-hard {
+  width: 11px;
+  height: 11px;
+  background: #9333ea;
+  border: 1.5px solid #fdba74;
+}
+
+.ai-pin-alive.cat-pmc.diff-impossible {
+  width: 13px;
+  height: 13px;
+  background: #7e22ce;
+  border: 2px solid #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.95);
+  color: #fef08a;
 }
 
 .ai-pin-alive.cat-special {
   background: #06b6d4;
   border-color: #cffafe;
+}
+
+.ai-pin-alive.cat-blackdiv {
+  width: 11px;
+  height: 11px;
+  background: #0f172a;
+  border: 2px solid #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.8);
+}
+
+.ai-pin-alive.cat-vsrf {
+  width: 10px;
+  height: 10px;
+  background: #16a34a;
+  border: 1.5px solid #dcfce7;
+}
+
+.ai-pin-alive.cat-civilian {
+  width: 9px;
+  height: 9px;
+  background: #94a3b8;
+  border: 1.5px solid #f1f5f9;
+}
+
+.ai-pin-alive.cat-sniper {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: #fb923c;
+  border-color: #fff7ed;
 }
 
 .ai-pin-alive.cat-scav {
@@ -504,6 +760,12 @@ body,
   pointer-events: none;
 }
 
+.ai-pin-tag.dead {
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.75);
+  text-decoration: line-through;
+}
+
 .ai-pin-dead {
   width: 15px;
   height: 15px;
@@ -516,11 +778,6 @@ body,
   line-height: 1;
   background: rgba(10, 14, 20, 0.68);
   text-shadow: 0 0 3px #000;
-}
-
-.ai-pin-dead.is-boss {
-  font-size: 16px;
-  color: #fb7185;
 }
 
 .ai-pin-dead.cat-boss {
@@ -539,9 +796,28 @@ body,
   color: #c084fc;
 }
 
+.ai-pin-dead.cat-pmc.diff-impossible {
+  border-color: #ef4444;
+  color: #e879f9;
+}
+
 .ai-pin-dead.cat-special,
 .ai-pin-dead.cat-btr {
   color: #22d3ee;
+}
+
+.ai-pin-dead.cat-blackdiv {
+  color: #f87171;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(239, 68, 68, 0.75);
+}
+
+.ai-pin-dead.cat-vsrf {
+  color: #4ade80;
+}
+
+.ai-pin-dead.cat-civilian {
+  color: #cbd5e1;
 }
 
 .ai-pin-dead.cat-sniper {
@@ -555,18 +831,29 @@ body,
   color: #facc15;
 }
 
-/* 내가 잡은 킬은 색상을 덮어쓰지 않고 금색 테두리 링으로 구분 */
 .ai-pin-dead.my-kill {
   border: 1.5px solid #fde047;
   box-shadow: 0 0 6px rgba(250, 204, 21, 0.85);
 }
 
-.ai-pin-tag.dead {
-  color: #fecaca;
-  border-color: rgba(248, 113, 113, 0.75);
-  text-decoration: line-through;
+.pin-count-badge {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #0f172a;
+  color: #fef08a;
+  border: 1px solid #f59e0b;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 11px;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
 }
-
 
 /* ===== Settings Modal ===== */
 .modal-backdrop {
@@ -669,17 +956,6 @@ body,
   gap: 6px;
 }
 
-.tool-btn.primary {
-  background: rgba(212, 168, 83, 0.25);
-  border-color: rgba(212, 168, 83, 0.85);
-  color: #fef08a;
-}
-
-.tool-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .candidate-list {
   display: flex;
   flex-direction: column;
@@ -718,312 +994,4 @@ body,
   background: rgba(239, 68, 68, 0.16);
   border: 1px solid rgba(239, 68, 68, 0.5);
   color: #fecaca;
-}
-.cnt-pill.sniper {
-  color: #fed7aa;
-  border-color: rgba(251, 146, 60, 0.45);
-}
-
-.ai-pin-alive.cat-sniper {
-  width: 11px;
-  height: 11px;
-  border-radius: 2px;
-  background: #fb923c;
-  border-color: #fff7ed;
-}
-/* ===== Boss 4-State Chips & HUD Actions ===== */
-.hud-actions {
-  display: flex;
-  gap: 4px;
-}
-
-.boss-chip.not-planned {
-  background: rgba(30, 41, 59, 0.5);
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  color: #94a3b8;
-}
-
-.boss-chip.unknown {
-  background: rgba(15, 23, 42, 0.45);
-  border: 1px dashed rgba(148, 163, 184, 0.4);
-  color: #cbd5e1;
-}
-
-/* ===== Live Kill / Spawn Toast Popups ===== */
-.toast-stack {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 1050;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  pointer-events: none;
-  max-width: 75%;
-}
-
-.toast-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border-radius: 5px;
-  font-size: 11px;
-  font-weight: 600;
-  background: rgba(12, 16, 24, 0.86);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #e2e8f0;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
-  animation: toastSlideIn 0.18s ease-out;
-}
-
-.toast-item.kind-death {
-  border-color: rgba(248, 113, 113, 0.75);
-  color: #fecaca;
-}
-
-.toast-item.kind-death.my-kill {
-  background: rgba(30, 22, 8, 0.9);
-  border-color: rgba(250, 204, 21, 0.95);
-  color: #fef08a;
-}
-
-.toast-item.kind-spawn.cat-boss,
-.toast-item.kind-plan {
-  border-color: rgba(251, 146, 60, 0.85);
-  color: #fed7aa;
-}
-
-.toast-time {
-  font-size: 10px;
-  color: #94a3b8;
-  font-family: monospace;
-}
-
-@keyframes toastSlideIn {
-  from {
-    opacity: 0;
-    transform: translateX(-8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-/* ===== Compact Mode & PMC Difficulty Tags ===== */
-.overlay-container.compact-mode {
-  height: auto !important;
-}
-
-.compact-toast-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-top: 2px;
-}
-
-.cnt-pill.pmc {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.pmc-diff-tag {
-  font-size: 9px;
-  font-weight: 700;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: rgba(15, 23, 42, 0.7);
-}
-
-.pmc-diff-tag.diff-imp {
-  background: rgba(220, 38, 38, 0.55);
-  color: #fef08a;
-  border: 1px solid rgba(248, 113, 113, 0.85);
-}
-
-.pmc-diff-tag.diff-hard {
-  background: rgba(168, 85, 247, 0.35);
-  color: #f3e8ff;
-}
-
-.pmc-diff-tag.diff-norm {
-  color: #cbd5e1;
-}
-
-.pmc-diff-tag.diff-easy {
-  color: #94a3b8;
-}
-
-.ai-pin-alive.cat-pmc {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 9px;
-  font-weight: 900;
-  color: #fff;
-}
-
-.ai-pin-alive.cat-pmc.diff-easy {
-  width: 8px;
-  height: 8px;
-  background: #c084fc;
-  opacity: 0.85;
-}
-
-.ai-pin-alive.cat-pmc.diff-hard {
-  width: 11px;
-  height: 11px;
-  background: #9333ea;
-  border: 1.5px solid #fdba74;
-}
-
-.ai-pin-alive.cat-pmc.diff-impossible {
-  width: 13px;
-  height: 13px;
-  background: #7e22ce;
-  border: 2px solid #ef4444;
-  box-shadow: 0 0 8px rgba(239, 68, 68, 0.95);
-  color: #fef08a;
-}
-
-.ai-pin-dead.cat-pmc.diff-impossible {
-  border-color: #ef4444;
-  color: #e879f9;
-}
-
-/* ===== BTR Bar, Dynamic Factions, Cluster Badge, Larger Compact Toasts ===== */
-.btr-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 7px;
-  border-radius: 5px;
-  font-size: 10.5px;
-  background: rgba(30, 58, 138, 0.35);
-  border: 1px solid rgba(96, 165, 250, 0.55);
-  color: #dbeafe;
-}
-
-.btr-bar.phase-ready,
-.btr-bar.phase-moving {
-  border-color: rgba(56, 189, 248, 0.85);
-}
-
-.btr-bar.phase-taxi {
-  background: rgba(120, 53, 15, 0.4);
-  border-color: rgba(251, 191, 36, 0.7);
-  color: #fef3c7;
-}
-
-.btr-badge {
-  font-size: 9px;
-  font-weight: 800;
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: #2563eb;
-  color: #fff;
-}
-
-.btr-text {
-  font-weight: 600;
-}
-
-.btr-detail {
-  margin-left: auto;
-  font-size: 9.5px;
-  color: #93c5fd;
-}
-
-.cnt-pill.faction-blackdiv {
-  background: rgba(17, 24, 39, 0.92);
-  color: #fecaca;
-  border-color: rgba(239, 68, 68, 0.75);
-}
-
-.cnt-pill.faction-vsrf {
-  background: rgba(20, 83, 45, 0.55);
-  color: #bbf7d0;
-  border-color: rgba(34, 197, 94, 0.55);
-}
-
-.cnt-pill.faction-civilian {
-  background: rgba(51, 65, 85, 0.7);
-  color: #cbd5e1;
-  border-color: rgba(148, 163, 184, 0.45);
-}
-
-.cnt-pill.faction-rogue,
-.cnt-pill.faction-raider {
-  color: #a5f3fc;
-  border-color: rgba(34, 211, 238, 0.45);
-}
-
-/* 진영별 핀 색상 (블랙 디비전 = 검정+빨강, 러시아군 = 진초록, 민간인 = 회청) */
-.ai-pin-alive.cat-blackdiv {
-  width: 11px;
-  height: 11px;
-  background: #0f172a;
-  border: 2px solid #ef4444;
-  box-shadow: 0 0 6px rgba(239, 68, 68, 0.8);
-}
-
-.ai-pin-alive.cat-vsrf {
-  width: 10px;
-  height: 10px;
-  background: #16a34a;
-  border: 1.5px solid #dcfce7;
-}
-
-.ai-pin-alive.cat-civilian {
-  width: 9px;
-  height: 9px;
-  background: #94a3b8;
-  border: 1.5px solid #f1f5f9;
-}
-
-.ai-pin-dead.cat-blackdiv {
-  color: #f87171;
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid rgba(239, 68, 68, 0.75);
-}
-
-.ai-pin-dead.cat-vsrf {
-  color: #4ade80;
-}
-
-.ai-pin-dead.cat-civilian {
-  color: #cbd5e1;
-}
-
-/* 겹친 분대 핀 우측 상단 숫자 배지 */
-.pin-count-badge {
-  position: absolute;
-  top: -5px;
-  right: -6px;
-  min-width: 13px;
-  height: 13px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: #0f172a;
-  color: #fef08a;
-  border: 1px solid #f59e0b;
-  font-size: 9px;
-  font-weight: 800;
-  line-height: 11px;
-  text-align: center;
-  pointer-events: none;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-}
-
-/* 간소화 모드 알람 크기 확대 */
-.compact-toast-stack .toast-item {
-  font-size: 13px;
-  padding: 6px 10px;
-  border-radius: 6px;
-}
-
-.compact-toast-stack .toast-time {
-  font-size: 11px;
 }

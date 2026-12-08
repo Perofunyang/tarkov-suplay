@@ -46,7 +46,6 @@ export interface AiMarker {
     | "scav"
     | "btr"
     | string;
-  role: string;
   label: string;
   difficulty: string;
   alive: boolean;
@@ -86,8 +85,6 @@ export interface RaidCounters {
   scavDead: number;
   sniperAlive: number;
   sniperDead: number;
-  specialAlive: number;
-  specialDead: number;
   playerKills: number;
 }
 
@@ -95,7 +92,6 @@ export interface RaidSnapshot {
   raidKey: string;
   mapId: string;
   poolMapId: string;
-  raidStarted: boolean;
   raidEnded: boolean;
   hasAiData: boolean;
   diagnostic: string;

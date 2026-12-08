@@ -13,6 +13,24 @@ use tauri::{AppHandle, Manager, State};
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
+const LOG_LEVELS: [&str; 9] = [
+    "Trace",
+    "Debug",
+    "Information",
+    "Warning",
+    "Error",
+    "Critical",
+    "Fatal",
+    "Off",
+    "None",
+];
+
+fn log_level_index(level: &str) -> Option<usize> {
+    LOG_LEVELS
+        .iter()
+        .position(|&x| x.eq_ignore_ascii_case(level))
+}
+
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct AppConfig {
     pub game_root: Option<String>,
@@ -95,16 +113,22 @@ fn collect_steam_roots(candidates: &mut Vec<PathBuf>) {
         r"C:\Program Files\Steam",
         r"D:\Steam",
         r"D:\SteamLibrary",
+        r"E:\Steam",
         r"E:\SteamLibrary",
+        r"F:\Steam",
+        r"F:\SteamLibrary",
     ];
 
     let mut libraries: Vec<PathBuf> = steam_defaults.iter().map(PathBuf::from).collect();
+    let re = Regex::new(r#""path"\s+"([^"]+)""#).unwrap();
 
-    if let Ok(vdf) = fs::read_to_string(r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf") {
-        let re = Regex::new(r#""path"\s+"([^"]+)""#).unwrap();
-        for cap in re.captures_iter(&vdf) {
-            let raw = cap[1].replace("\\\\", "\\");
-            libraries.push(PathBuf::from(raw));
+    for base in &steam_defaults {
+        let vdf_path = PathBuf::from(base).join(r"steamapps\libraryfolders.vdf");
+        if let Ok(vdf) = fs::read_to_string(vdf_path) {
+            for cap in re.captures_iter(&vdf) {
+                let raw = cap[1].replace("\\\\", "\\");
+                libraries.push(PathBuf::from(raw));
+            }
         }
     }
 
@@ -115,41 +139,42 @@ fn collect_steam_roots(candidates: &mut Vec<PathBuf>) {
 }
 
 fn collect_bsg_launcher_paths(candidates: &mut Vec<PathBuf>) {
+    fn walk(v: &Value, out: &mut Vec<PathBuf>) {
+        match v {
+            Value::Object(map) => {
+                for (k, child) in map {
+                    let kl = k.to_ascii_lowercase();
+                    if (kl.contains("path") || kl.contains("dir") || kl.contains("folder"))
+                        && child.is_string()
+                    {
+                        if let Some(s) = child.as_str() {
+                            let pb = PathBuf::from(s);
+                            out.push(pb.clone());
+                            out.push(pb.join("Escape from Tarkov"));
+                        }
+                    } else {
+                        walk(child, out);
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                for child in arr {
+                    walk(child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
     for env_key in ["APPDATA", "LOCALAPPDATA"] {
         if let Ok(base) = std::env::var(env_key) {
             let launcher_dir = PathBuf::from(base).join(r"Battlestate Games\BsgLauncher");
             for fname in ["settings", "settings.json"] {
                 let p = launcher_dir.join(fname);
-                if let Ok(text) = fs::read_to_string(p) {
-                    if let Ok(val) = serde_json::from_str::<Value>(&text) {
-                        fn walk(v: &Value, out: &mut Vec<PathBuf>) {
-                            match v {
-                                Value::Object(map) => {
-                                    for (k, child) in map {
-                                        let kl = k.to_ascii_lowercase();
-                                        if (kl.contains("path") || kl.contains("dir") || kl.contains("folder"))
-                                            && child.is_string()
-                                        {
-                                            if let Some(s) = child.as_str() {
-                                                let pb = PathBuf::from(s);
-                                                out.push(pb.clone());
-                                                out.push(pb.join("Escape from Tarkov"));
-                                            }
-                                        } else {
-                                            walk(child, out);
-                                        }
-                                    }
-                                }
-                                Value::Array(arr) => {
-                                    for child in arr {
-                                        walk(child, out);
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        walk(&val, candidates);
-                    }
+                if let Ok(text) = fs::read_to_string(p)
+                    && let Ok(val) = serde_json::from_str::<Value>(&text)
+                {
+                    walk(&val, candidates);
                 }
             }
         }
@@ -199,27 +224,25 @@ fn save_app_config(app: &AppHandle, cfg: &AppConfig) {
 }
 
 pub fn init_app_config(app: &AppHandle) -> AppConfig {
-    if let Some(path) = config_file_path(app) {
-        if let Ok(text) = fs::read_to_string(&path) {
-            if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&text) {
-                // 기존 버전 호환: logs_dir만 있고 상위 폴더가 게임 루트라면 자동 승격
-                if cfg.game_root.is_none() {
-                    if let Some(logs) = &cfg.logs_dir {
-                        let lp = PathBuf::from(logs);
-                        if let Some(parent) = lp.parent() {
-                            if is_valid_game_root(parent) {
-                                cfg.game_root = Some(parent.to_string_lossy().to_string());
-                                save_app_config(app, &cfg);
-                            }
-                        }
-                    }
-                }
-                if cfg.game_root.as_ref().is_some_and(|r| Path::new(r).is_dir())
-                    || cfg.logs_dir.as_ref().is_some_and(|l| Path::new(l).is_dir())
-                {
-                    return cfg;
-                }
+    if let Some(path) = config_file_path(app)
+        && let Ok(text) = fs::read_to_string(&path)
+        && let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&text)
+    {
+        if cfg.game_root.is_none()
+            && let Some(logs) = &cfg.logs_dir
+        {
+            let lp = PathBuf::from(logs);
+            if let Some(parent) = lp.parent()
+                && is_valid_game_root(parent)
+            {
+                cfg.game_root = Some(parent.to_string_lossy().to_string());
+                save_app_config(app, &cfg);
             }
+        }
+        if cfg.game_root.as_ref().is_some_and(|r| Path::new(r).is_dir())
+            || cfg.logs_dir.as_ref().is_some_and(|l| Path::new(l).is_dir())
+        {
+            return cfg;
         }
     }
 
@@ -264,7 +287,6 @@ fn check_logging_ready(game_root: &Path) -> bool {
         return false;
     };
 
-    let levels = ["Trace", "Debug", "Information", "Warning", "Error", "Critical"];
     let desired = [("aiData", 0usize), ("application", 1usize), ("backend", 2usize)];
 
     for (name, max_idx) in desired {
@@ -278,7 +300,7 @@ fn check_logging_ready(game_root: &Path) -> bool {
         let Some(lv) = matches[0].get("minLevel").and_then(|v| v.as_str()) else {
             return false;
         };
-        let Some(idx) = levels.iter().position(|&x| x == lv) else {
+        let Some(idx) = log_level_index(lv) else {
             return false;
         };
         if idx > max_idx {
@@ -295,15 +317,15 @@ fn compute_logs_bytes(logs_dir: &Path) -> u64 {
     let mut total = 0u64;
     for entry in entries.flatten() {
         let p = entry.path();
-        if p.is_dir() {
-            if let Ok(sub) = fs::read_dir(&p) {
-                for f in sub.flatten() {
-                    let fp = f.path();
-                    if fp.extension().and_then(|e| e.to_str()) == Some("log") {
-                        if let Ok(m) = fs::metadata(&fp) {
-                            total += m.len();
-                        }
-                    }
+        if p.is_dir()
+            && let Ok(sub) = fs::read_dir(&p)
+        {
+            for f in sub.flatten() {
+                let fp = f.path();
+                if fp.extension().and_then(|e| e.to_str()) == Some("log")
+                    && let Ok(m) = fs::metadata(&fp)
+                {
+                    total += m.len();
                 }
             }
         }
@@ -329,7 +351,21 @@ fn save_logging_state(app: &AppHandle, state: &LoggingState) -> Result<(), Strin
 
 fn replace_file_atomic(target: &Path, new_bytes: &[u8]) -> Result<(), String> {
     let parent = target.parent().ok_or("올바르지 않은 파일 경로입니다.")?;
-    let temp = parent.join(format!("Logging.config.suplay-{}.tmp", chrono::Utc::now().timestamp_millis()));
+    let temp = parent.join(format!(
+        "Logging.config.suplay-{}.tmp",
+        chrono::Utc::now().timestamp_millis()
+    ));
+
+    #[cfg(target_os = "windows")]
+    #[allow(clippy::permissions_set_readonly_false)]
+    if let Ok(meta) = fs::metadata(target) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(target, perms);
+        }
+    }
+
     if let Err(e) = fs::write(&temp, new_bytes) {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             return Err("관리자 권한이 필요한 경로입니다(예: Program Files). 앱을 관리자 권한으로 실행한 뒤 다시 적용해 주세요.".to_string());
@@ -374,7 +410,6 @@ pub fn set_game_or_logs_dir(
             logs_dir: Some(p.to_string_lossy().to_string()),
         }
     } else {
-        // 테스트용 로그 폴더만 직접 선택한 경우
         AppConfig {
             game_root: None,
             logs_dir: Some(p.to_string_lossy().to_string()),
@@ -432,20 +467,20 @@ pub fn apply_trace_logging(app: AppHandle, state: State<GamePathState>) -> Resul
         .ok_or("먼저 EscapeFromTarkov.exe가 있는 게임 설치 폴더를 지정해 주세요.")?;
     let root = PathBuf::from(&root_str);
     if !is_valid_game_root(&root) {
-        return Err("선택된 폴더에 EscapeFromTarkov.exe 또는 Logging.config가 없습니다.".to_string());
+        return Err("선택한 폴더에 EscapeFromTarkov.exe 또는 Logging.config가 없습니다.".to_string());
     }
 
     let config_path = root.join("Logging.config");
-    let original_bytes = fs::read(&config_path).map_err(|e| format!("Logging.config 읽기 실패: {e}"))?;
-    let mut doc: Value =
-        serde_json::from_slice(&original_bytes).map_err(|e| format!("Logging.config JSON 파싱 실패: {e}"))?;
+    let original_bytes =
+        fs::read(&config_path).map_err(|e| format!("Logging.config 읽기 실패: {e}"))?;
+    let mut doc: Value = serde_json::from_slice(&original_bytes)
+        .map_err(|e| format!("Logging.config JSON 파싱 실패: {e}"))?;
 
     let rules = doc
         .get_mut("rules")
         .and_then(|r| r.as_array_mut())
         .ok_or("Logging.config에 rules 배열이 없습니다.")?;
 
-    let levels = ["Trace", "Debug", "Information", "Warning", "Error", "Critical"];
     let desired = [
         ("aiData", "Trace"),
         ("application", "Debug"),
@@ -463,7 +498,9 @@ pub fn apply_trace_logging(app: AppHandle, state: State<GamePathState>) -> Resul
             }
         }
         if match_indices.len() != 1 {
-            return Err(format!("{key} 로그 규칙이 없거나 중복되어 있습니다. 게임 파일 무결성 복구를 확인해 주세요."));
+            return Err(format!(
+                "{key} 로그 규칙이 없거나 중복되어 있습니다. 게임 파일 무결성 복구를 확인해 주세요."
+            ));
         }
         let rule = &mut rules[match_indices[0]];
         let prev = rule
@@ -472,11 +509,10 @@ pub fn apply_trace_logging(app: AppHandle, state: State<GamePathState>) -> Resul
             .ok_or_else(|| format!("{key}의 minLevel이 없습니다."))?
             .to_string();
 
-        let prev_idx = levels
-            .iter()
-            .position(|&x| x == prev)
-            .ok_or_else(|| format!("알 수 없는 로그 수준({prev})이라 자동 변경을 중단했습니다."))?;
-        let target_idx = levels.iter().position(|&x| x == target_level).unwrap();
+        let prev_idx = log_level_index(&prev).ok_or_else(|| {
+            format!("알 수 없는 로그 수준({prev})이라 자동 변경을 중단했습니다.")
+        })?;
+        let target_idx = log_level_index(target_level).unwrap();
 
         if prev_idx > target_idx {
             previous_map.insert(key.to_string(), prev);
@@ -493,7 +529,10 @@ pub fn apply_trace_logging(app: AppHandle, state: State<GamePathState>) -> Resul
 
     let bdir = backups_dir(&app).ok_or("백업 폴더 경로 오류")?;
     fs::create_dir_all(&bdir).map_err(|e| e.to_string())?;
-    let backup_path = bdir.join(format!("Logging-{}.bak", chrono::Utc::now().timestamp_millis()));
+    let backup_path = bdir.join(format!(
+        "Logging-{}.bak",
+        chrono::Utc::now().timestamp_millis()
+    ));
     fs::write(&backup_path, &original_bytes).map_err(|e| format!("백업 저장 실패: {e}"))?;
 
     let updated_text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
@@ -542,15 +581,17 @@ pub fn restore_logging_config(app: AppHandle) -> Result<String, String> {
         let backup_path = PathBuf::from(&record.backup_path);
 
         let Ok(current_bytes) = fs::read(&config_path) else {
+            record.restored = true;
             skipped_count += 1;
             continue;
         };
         if sha256_hex(&current_bytes) != record.applied_hash {
-            // 게임 패치나 사용자가 이미 수정한 경우 덮어쓰지 않고 보호
+            record.restored = true;
             skipped_count += 1;
             continue;
         }
         let Ok(backup_bytes) = fs::read(&backup_path) else {
+            record.restored = true;
             skipped_count += 1;
             continue;
         };
@@ -565,7 +606,7 @@ pub fn restore_logging_config(app: AppHandle) -> Result<String, String> {
     if restored_count > 0 {
         Ok("원본 Logging.config 복구 완료! (BSG 런처 무결성 경고 없이 실행 가능합니다)".to_string())
     } else if skipped_count > 0 {
-        Err("게임 패치 등으로 Logging.config 내용이 달라져 안전상 자동 복원을 건너뛰었습니다.".to_string())
+        Err("게임 패치 등으로 Logging.config가 이미 달라져 덮어쓰기를 건너뛰고 이전 백업 이력을 정리했습니다.".to_string())
     } else {
         Ok("복구할 변경 이력이 없습니다.".to_string())
     }
@@ -594,13 +635,12 @@ pub fn cleanup_old_logs(state: State<GamePathState>) -> Result<String, String> {
             sessions.push((mtime, p));
         }
     }
-    sessions.sort_by(|a, b| b.0.cmp(&a.0));
+    sessions.sort_by_key(|a| std::cmp::Reverse(a.0));
 
     let cutoff = SystemTime::now() - Duration::from_secs(7 * 24 * 3600);
     let mut deleted_files = 0usize;
     let mut freed_bytes = 0u64;
 
-    // 가장 최신 세션(.skip(1))은 항상 보호
     for (_, session_dir) in sessions.into_iter().skip(1) {
         if is_game_running() {
             break;
@@ -608,17 +648,15 @@ pub fn cleanup_old_logs(state: State<GamePathState>) -> Result<String, String> {
         if let Ok(files) = fs::read_dir(&session_dir) {
             for f in files.flatten() {
                 let fp = f.path();
-                if fp.extension().and_then(|e| e.to_str()) == Some("log") {
-                    if let Ok(meta) = fs::metadata(&fp) {
-                        if let Ok(mtime) = meta.modified() {
-                            if mtime < cutoff {
-                                let size = meta.len();
-                                if fs::remove_file(&fp).is_ok() {
-                                    deleted_files += 1;
-                                    freed_bytes += size;
-                                }
-                            }
-                        }
+                if fp.extension().and_then(|e| e.to_str()) == Some("log")
+                    && let Ok(meta) = fs::metadata(&fp)
+                    && let Ok(mtime) = meta.modified()
+                    && mtime < cutoff
+                {
+                    let size = meta.len();
+                    if fs::remove_file(&fp).is_ok() {
+                        deleted_files += 1;
+                        freed_bytes += size;
                     }
                 }
             }
