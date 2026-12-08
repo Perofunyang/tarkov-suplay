@@ -1,6 +1,8 @@
-mod game_settings;
+mod config;
+mod logging_patcher;
 mod maps;
 mod raid_tracker;
+mod tracker;
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -85,9 +87,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
-            let initial_cfg = game_settings::init_app_config(app.handle());
+            let initial_cfg = config::init_app_config(app.handle());
             let config_arc = Arc::new(Mutex::new(initial_cfg));
-            app.manage(game_settings::GamePathState {
+            app.manage(config::GamePathState {
                 config: config_arc.clone(),
             });
 
@@ -173,12 +175,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             maps::get_map_configs,
             maps::get_map_svg,
-            game_settings::discover_game_paths,
-            game_settings::set_game_or_logs_dir,
-            game_settings::get_logging_status,
-            game_settings::apply_trace_logging,
-            game_settings::restore_logging_config,
-            game_settings::cleanup_old_logs,
+            config::discover_game_paths,
+            config::set_game_or_logs_dir,
+            logging_patcher::get_logging_status,
+            logging_patcher::apply_trace_logging,
+            logging_patcher::restore_logging_config,
+            logging_patcher::cleanup_old_logs,
             raid_tracker::get_raid_snapshot,
             raid_tracker::rescan_logs,
             toggle_compact_mode,

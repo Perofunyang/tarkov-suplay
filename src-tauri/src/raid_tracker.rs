@@ -1,4 +1,4 @@
-use crate::game_settings::AppConfig;
+use crate::config::AppConfig;
 use crate::maps::normalize_map_code;
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use regex::Regex;
