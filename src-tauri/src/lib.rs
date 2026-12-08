@@ -1,7 +1,6 @@
 mod config;
 mod logging_patcher;
 mod maps;
-mod raid_tracker;
 mod tracker;
 
 use std::sync::{
@@ -95,11 +94,11 @@ pub fn run() {
 
             let snapshot_arc = Arc::new(Mutex::new(None));
             let rescan_arc = Arc::new(Mutex::new(false));
-            app.manage(raid_tracker::RaidTrackerState {
+            app.manage(tracker::RaidTrackerState {
                 latest_snapshot: snapshot_arc.clone(),
                 rescan_requested: rescan_arc.clone(),
             });
-            raid_tracker::spawn_raid_tracker(
+            tracker::spawn_raid_tracker(
                 app.handle().clone(),
                 config_arc,
                 snapshot_arc,
@@ -181,8 +180,8 @@ pub fn run() {
             logging_patcher::apply_trace_logging,
             logging_patcher::restore_logging_config,
             logging_patcher::cleanup_old_logs,
-            raid_tracker::get_raid_snapshot,
-            raid_tracker::rescan_logs,
+            tracker::get_raid_snapshot,
+            tracker::rescan_logs,
             toggle_compact_mode,
             set_compact_height,
             get_shortcut_warnings,
