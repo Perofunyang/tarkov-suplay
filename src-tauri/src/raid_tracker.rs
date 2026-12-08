@@ -1,6 +1,6 @@
 use crate::game_settings::AppConfig;
 use crate::maps::normalize_map_code;
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -8,7 +8,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, State};
 
 #[cfg(target_os = "windows")]
@@ -35,17 +35,34 @@ pub struct BossSummaryDto {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
+pub struct FactionCounterDto {
+    pub key: String,
+    pub label: String,
+    pub alive: usize,
+    pub dead: usize,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct BtrStatusDto {
+    pub summary: String,
+    pub detail: String,
+    pub phase: String, // "ready" | "moving" | "stopped" | "taxi" | "patrol" | "ended"
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct AiMarkerDto {
     pub id: String,
-    pub category: String, // "boss" | "follower" | "pmc" | "special" | "sniper" | "scav" | "btr"
+    pub category: String, // "boss" | "follower" | "pmc" | "blackdiv" | "vsrf" | "civilian" | "special" | "sniper" | "scav" | "btr"
     pub role: String,
     pub label: String,
+    pub difficulty: String,
     pub alive: bool,
-    pub pos: [f64; 3], // alive면 스폰 좌표, dead면 사망 좌표
+    pub pos: [f64; 3],
     pub time: String,
     pub zone: String,
     pub killed_by_me: bool,
-    pub difficulty: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -53,8 +70,8 @@ pub struct AiMarkerDto {
 pub struct FeedEventDto {
     pub id: String,
     pub time: String,
-    pub kind: String,     // "spawn" | "death" | "plan" | "info"
-    pub category: String, // "boss" | "pmc" | "special" | "sniper" | "scav" | "btr"
+    pub kind: String,
+    pub category: String,
     pub text: String,
     pub killed_by_me: bool,
 }
@@ -65,6 +82,10 @@ pub struct RaidCountersDto {
     pub pmc_alive: usize,
     pub pmc_dead: usize,
     pub pmc_planned_waves: usize,
+    pub pmc_easy_alive: usize,
+    pub pmc_normal_alive: usize,
+    pub pmc_hard_alive: usize,
+    pub pmc_impossible_alive: usize,
     pub scav_alive: usize,
     pub scav_dead: usize,
     pub sniper_alive: usize,
@@ -72,10 +93,6 @@ pub struct RaidCountersDto {
     pub special_alive: usize,
     pub special_dead: usize,
     pub player_kills: usize,
-    pub pmc_easy_alive: usize,
-    pub pmc_normal_alive: usize,
-    pub pmc_hard_alive: usize,
-    pub pmc_impossible_alive: usize,
 }
 
 #[derive(Serialize, Clone)]
@@ -88,6 +105,8 @@ pub struct RaidSnapshotDto {
     pub has_ai_data: bool,
     pub diagnostic: String,
     pub bosses: Vec<BossSummaryDto>,
+    pub special_groups: Vec<FactionCounterDto>,
+    pub btr: Option<BtrStatusDto>,
     pub counters: RaidCountersDto,
     pub markers: Vec<AiMarkerDto>,
     pub feed: Vec<FeedEventDto>,
@@ -181,6 +200,7 @@ struct RaidState {
     boundary: NaiveDateTime,
     started: Option<NaiveDateTime>,
     ended: bool,
+    ended_at: Option<NaiveDateTime>,
     game_date_time: Option<NaiveDateTime>,
     game_time_factor: f64,
     raid_duration_secs: Option<f64>,
@@ -194,6 +214,8 @@ struct RaidState {
     infected_screamer: Vec<AiInstance>,
     infected_tagilla: BossTracker,
     btr: Vec<AiInstance>,
+    btr_ready_at: Vec<NaiveDateTime>,
+    btr_taxi_at: Vec<NaiveDateTime>,
 }
 
 impl RaidState {
@@ -208,6 +230,7 @@ impl RaidState {
             boundary,
             started: None,
             ended: false,
+            ended_at: None,
             game_date_time: None,
             game_time_factor: 7.0,
             raid_duration_secs: None,
@@ -225,6 +248,8 @@ impl RaidState {
                 ..Default::default()
             },
             btr: Vec::new(),
+            btr_ready_at: Vec::new(),
+            btr_taxi_at: Vec::new(),
         }
     }
 
@@ -319,6 +344,16 @@ fn korean_role_name(role: &str) -> String {
     }
 }
 
+fn korean_difficulty(diff: &str) -> &'static str {
+    match diff {
+        "impossible" => "임파서블",
+        "hard" => "하드",
+        "normal" => "노멀",
+        "easy" => "이지",
+        _ => "",
+    }
+}
+
 fn is_pmc(role: &str) -> bool {
     role.eq_ignore_ascii_case("pmcBEAR") || role.eq_ignore_ascii_case("pmcUSEC")
 }
@@ -387,6 +422,23 @@ fn is_special_ai(role: &str) -> bool {
         || r == "civilian"
         || r == "arenafighter"
         || (r.contains("blackdiv") && !is_boss(role) && !is_follower(role))
+}
+
+fn special_category_and_group(role: &str) -> (&'static str, String, String) {
+    let r = role.to_ascii_lowercase();
+    if r == "blackdivision" || r.contains("blackdiv") {
+        ("blackdiv", "blackdiv".to_string(), "블랙 디비전".to_string())
+    } else if r == "vsrf" || r == "vsrfsniper" || r == "vsrffight" {
+        ("vsrf", "vsrf".to_string(), "러시아군".to_string())
+    } else if r == "civilian" {
+        ("civilian", "civilian".to_string(), "민간인".to_string())
+    } else if r == "exusec" || r == "exusecfree" {
+        ("special", "rogue".to_string(), "로그".to_string())
+    } else if r == "pmcbot" {
+        ("special", "raider".to_string(), "레이더".to_string())
+    } else {
+        ("special", r, korean_role_name(role))
+    }
 }
 
 fn canonical_special_role(role: &str) -> String {
@@ -680,7 +732,12 @@ impl Matchers {
         let mut key = format!("{time}|{kind_tag}|{value}|{extra}|{id}|{bot_id}|{spawn_chance:?}");
         if matches!(
             k,
-            EventKind::Dispose | EventKind::Died | EventKind::PmcProfileTaken | EventKind::PmcDifficultySpawn
+            EventKind::Dispose
+                | EventKind::Died
+                | EventKind::PmcProfileTaken
+                | EventKind::PmcDifficultySpawn
+                | EventKind::BtrReady
+                | EventKind::BtrTaxi
         ) || (matches!(k, EventKind::Plan) && is_pmc(&value))
         {
             key.push_str(&format!("|{file}|{line_num}"));
@@ -787,6 +844,7 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
         if matches!(ev.kind, EventKind::Match) {
             if let Some(cur) = raids.last_mut() {
                 cur.ended = true;
+                cur.ended_at = Some(ev.time);
             }
             pending_deaths.clear();
             active_profiles.clear();
@@ -870,7 +928,6 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                         && !norm_map.is_empty()
                         && !cur.scene_map_id.eq_ignore_ascii_case(&norm_map)
                 } else if is_count0 {
-                    // 랩미널처럼 Count:0 스폰 풀(Terminal_ui)이 실제 3D 씬(factory/the-lab)과 달라도 레이드를 쪼개지 않음
                     false
                 } else {
                     !cur.map_id.is_empty()
@@ -880,6 +937,7 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
 
                 if raid_changed || map_changed {
                     cur.ended = true;
+                    cur.ended_at = Some(ev.time);
                     pending_deaths.clear();
                     active_profiles.clear();
                     last_hit_by_bot.clear();
@@ -909,10 +967,21 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
             }
             EventKind::End => {
                 cur.ended = true;
+                cur.ended_at = Some(ev.time);
                 pending_deaths.clear();
                 active_profiles.clear();
                 last_hit_by_bot.clear();
                 local_player.clear();
+            }
+            EventKind::BtrReady => {
+                if !cur.ended && cur.btr_ready_at.last().is_none_or(|t| *t != ev.time) {
+                    cur.btr_ready_at.push(ev.time);
+                }
+            }
+            EventKind::BtrTaxi => {
+                if !cur.ended && cur.btr_taxi_at.last().is_none_or(|t| *t != ev.time) {
+                    cur.btr_taxi_at.push(ev.time);
+                }
             }
             EventKind::LocalPlayer => {
                 if !cur.ended {
@@ -1145,13 +1214,14 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                     }
                 } else if is_special_ai(&ev.value) {
                     let s_role = canonical_special_role(&ev.value);
+                    let (cat, _, _) = special_category_and_group(&s_role);
                     let list = cur.special_ais.entry(s_role.clone()).or_default();
                     if !list.iter().any(|i| i.profile == instance_profile) {
                         list.push(AiInstance {
                             profile: instance_profile,
                             bot_id: ev.bot_id.clone(),
                             role: s_role,
-                            category: "special",
+                            category: cat,
                             pmc_difficulty: String::new(),
                             spawn_pos,
                             death_pos: None,
@@ -1204,13 +1274,14 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                         });
                     }
                 } else {
+                    let (cat, _, _) = special_category_and_group(&ev.value);
                     let list = cur.special_ais.entry(ev.value.clone()).or_default();
                     if !list.iter().any(|i| i.profile == instance_profile) {
                         list.push(AiInstance {
                             profile: instance_profile,
                             bot_id: ev.bot_id.clone(),
                             role: ev.value.clone(),
-                            category: "special",
+                            category: cat,
                             pmc_difficulty: String::new(),
                             spawn_pos,
                             death_pos: None,
@@ -1222,7 +1293,7 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                     }
                 }
             }
-            EventKind::Match | EventKind::Zone | EventKind::BtrReady | EventKind::BtrTaxi => {}
+            EventKind::Match | EventKind::Zone => {}
         }
     }
 
@@ -1269,9 +1340,208 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                 }
             }
         }
+
+        if let Some(btr_inst) = raid.btr.first_mut() {
+            let mut zones = HashSet::new();
+            for ev in &ordered {
+                if !matches!(ev.kind, EventKind::Zone) || !ev.value.eq_ignore_ascii_case("shooterBTR") {
+                    continue;
+                }
+                if ev.time < raid.boundary || next_boundary.is_some_and(|nb| ev.time >= nb) {
+                    continue;
+                }
+                if !ev.bot_id.is_empty() && ev.bot_id == btr_inst.bot_id {
+                    zones.insert(ev.extra.clone());
+                }
+            }
+            if zones.len() == 1 {
+                btr_inst.zone = zones.into_iter().next().unwrap();
+            }
+        }
     }
 
     raids
+}
+
+fn woods_stop_ko(id: &str) -> &'static str {
+    match id {
+        "checkpoint" => "검문소",
+        "sawmill" => "제재소",
+        "junction" => "교차로",
+        "scavBunker" => "스캐브 벙커",
+        "sunkenVillage" => "침수 마을",
+        "oldSawmill" => "구 제재소",
+        "trainDepot" => "기차 차량기지",
+        "emercomBase" => "에머컴 기지",
+        _ => "정류장",
+    }
+}
+
+fn woods_leg(
+    from: &str,
+    to: &str,
+    travel_secs: i64,
+    signal: NaiveDateTime,
+    now: NaiveDateTime,
+    key_prefix: &str,
+) -> (BtrStatusDto, String) {
+    let elapsed = (now - signal).num_seconds().max(0);
+    let ready_secs = 8;
+    let (summary, phase) = if elapsed < ready_secs {
+        (format!("{} 출발 준비", woods_stop_ko(from)), "ready")
+    } else if elapsed < ready_secs + travel_secs {
+        (
+            format!("{} → {} 이동 중 (추정)", woods_stop_ko(from), woods_stop_ko(to)),
+            "moving",
+        )
+    } else {
+        (format!("{} 정차 중 (추정)", woods_stop_ko(to)), "stopped")
+    };
+    let detail = format!("마지막 출발 신호 {}", signal.format("%H:%M:%S"));
+    (
+        BtrStatusDto {
+            summary,
+            detail,
+            phase: phase.to_string(),
+        },
+        format!("{key_prefix}|{phase}|{}", signal.format("%H:%M:%S")),
+    )
+}
+
+fn estimate_btr(raid: &RaidState, now: NaiveDateTime) -> Option<(BtrStatusDto, String)> {
+    let has_btr_entity = !raid.btr.is_empty();
+    if !has_btr_entity && raid.btr_ready_at.is_empty() {
+        return None;
+    }
+
+    if raid.ended {
+        return Some((
+            BtrStatusDto {
+                summary: "레이드 종료".to_string(),
+                detail: String::new(),
+                phase: "ended".to_string(),
+            },
+            "ended".to_string(),
+        ));
+    }
+
+    let btr_at = raid.btr.first().map(|b| b.spawned_at);
+    let btr_zone = raid.btr.first().map(|b| b.zone.as_str()).unwrap_or("");
+    let mut signals: Vec<NaiveDateTime> = raid
+        .btr_ready_at
+        .iter()
+        .copied()
+        .filter(|t| btr_at.is_none_or(|a| *t >= a))
+        .collect();
+    signals.sort();
+
+    if raid.map_id != "woods" {
+        let summary = if signals.is_empty() {
+            "순찰 확인 대기".to_string()
+        } else {
+            format!("순찰 중 · 출발 신호 {}회", signals.len())
+        };
+        let detail = signals
+            .last()
+            .map(|t| format!("마지막 출발 신호 {}", t.format("%H:%M:%S")))
+            .unwrap_or_default();
+        let key = format!("patrol|{}", signals.len());
+        return Some((
+            BtrStatusDto {
+                summary,
+                detail,
+                phase: "patrol".to_string(),
+            },
+            key,
+        ));
+    }
+
+    if signals.is_empty() {
+        let secs = btr_at.map(|a| (now - a).num_seconds().max(0)).unwrap_or(0);
+        let is_checkpoint = matches!(
+            btr_zone.to_ascii_lowercase().as_str(),
+            "zonehouse" | "zoneminihouse" | "zoneroad"
+        );
+        let stop_label = if is_checkpoint { "검문소" } else { "첫 정류장" };
+        let phase = if secs < 260 { "moving" } else { "stopped" };
+        let summary = if secs < 260 {
+            format!("{stop_label} 방면 이동 중 (추정)")
+        } else {
+            format!("{stop_label} 정차 중 (추정)")
+        };
+        return Some((
+            BtrStatusDto {
+                summary,
+                detail: "아직 출발 준비 신호가 없습니다.".to_string(),
+                phase: phase.to_string(),
+            },
+            format!("init|{is_checkpoint}|{phase}"),
+        ));
+    }
+
+    let latest = *signals.last().unwrap();
+    let taxi_hit = raid
+        .btr_taxi_at
+        .iter()
+        .copied()
+        .filter(|t| (*t - latest).num_seconds().abs() <= 15)
+        .max();
+
+    if let Some(taxi_at) = taxi_hit {
+        return Some((
+            BtrStatusDto {
+                summary: "승객 지정 경로 이동 중 (목적지 확인 불가)".to_string(),
+                detail: format!("택시 이용 {} · 자동 순환 추정 일시 중지", taxi_at.format("%H:%M:%S")),
+                phase: "taxi".to_string(),
+            },
+            format!("taxi|{}", latest.format("%H:%M:%S")),
+        ));
+    }
+
+    let is_route2 = signals.len() >= 3 && (signals[2] - signals[1]).num_seconds() < 210;
+    if is_route2 {
+        let stops = ["checkpoint", "sawmill", "junction", "oldSawmill", "trainDepot", "emercomBase"];
+        let travel = [40, 30, 90, 55, 110, 90];
+        let idx = (signals.len() - 1) % stops.len();
+        let next_idx = (idx + 1) % stops.len();
+        return Some(woods_leg(stops[idx], stops[next_idx], travel[idx], latest, now, "r2"));
+    }
+
+    if signals.len() == 1 {
+        return Some(woods_leg("checkpoint", "sawmill", 40, latest, now, "n1"));
+    }
+    if signals.len() == 2 {
+        return Some((
+            BtrStatusDto {
+                summary: "제재소 출발 · 교차로/스캐브 벙커 방면 (추정)".to_string(),
+                detail: format!("마지막 출발 신호 {}", latest.format("%H:%M:%S")),
+                phase: "moving".to_string(),
+            },
+            format!("n2|{}", latest.format("%H:%M:%S")),
+        ));
+    }
+    if signals.len() == 3 {
+        return Some(woods_leg("scavBunker", "sunkenVillage", 65, latest, now, "n3"));
+    }
+    if signals.len() == 4 {
+        return Some((
+            BtrStatusDto {
+                summary: "침수 마을 출발 · 구 제재소/기차 차량기지 방면 (추정)".to_string(),
+                detail: format!("마지막 출발 신호 {}", latest.format("%H:%M:%S")),
+                phase: "moving".to_string(),
+            },
+            format!("n4|{}", latest.format("%H:%M:%S")),
+        ));
+    }
+
+    Some((
+        BtrStatusDto {
+            summary: format!("북부 순환 노선 이동 중 · 신호 {}회 (추정)", signals.len()),
+            detail: format!("마지막 출발 신호 {}", latest.format("%H:%M:%S")),
+            phase: "moving".to_string(),
+        },
+        format!("nm|{}", signals.len()),
+    ))
 }
 
 fn default_bosses_for_map(map_id: &str) -> &'static [&'static str] {
@@ -1288,17 +1558,7 @@ fn default_bosses_for_map(map_id: &str) -> &'static [&'static str] {
     }
 }
 
-fn korean_difficulty(diff: &str) -> &'static str {
-    match diff {
-        "impossible" => "임파서블",
-        "hard" => "하드",
-        "normal" => "노멀",
-        "easy" => "이지",
-        _ => "",
-    }
-}
-
-fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
+fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> (RaidSnapshotDto, String) {
     let mut bosses = Vec::new();
     let mut seen_boss_roles = HashSet::new();
 
@@ -1365,7 +1625,6 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
     let pmc_alive = pmc_all.iter().filter(|i| i.died_at.is_none()).count();
     let pmc_dead = pmc_all.len() - pmc_alive;
     let pmc_planned_waves: usize = raid.pmcs.values().map(|p| p.planned_waves).sum();
-
     let pmc_easy_alive = pmc_all.iter().filter(|i| i.died_at.is_none() && i.pmc_difficulty == "easy").count();
     let pmc_normal_alive = pmc_all.iter().filter(|i| i.died_at.is_none() && i.pmc_difficulty == "normal").count();
     let pmc_hard_alive = pmc_all.iter().filter(|i| i.died_at.is_none() && i.pmc_difficulty == "hard").count();
@@ -1377,9 +1636,30 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
     let sniper_alive = raid.snipers.iter().filter(|i| i.died_at.is_none()).count();
     let sniper_dead = raid.snipers.len() - sniper_alive;
 
-    let special_all: Vec<&AiInstance> = raid.special_ais.values().flat_map(|s| s.iter()).collect();
-    let special_alive = special_all.iter().filter(|i| i.died_at.is_none()).count();
-    let special_dead = special_all.len() - special_alive;
+    // 스폰된 특수 AI를 진영별로 동적 집계 (블랙 디비전, 러시아군, 로그, 레이더, 민간인 등)
+    let mut group_map: HashMap<String, FactionCounterDto> = HashMap::new();
+    let mut special_alive = 0usize;
+    let mut special_dead = 0usize;
+
+    for (role, list) in &raid.special_ais {
+        let (_, gkey, glabel) = special_category_and_group(role);
+        let a = list.iter().filter(|i| i.died_at.is_none()).count();
+        let d = list.len() - a;
+        special_alive += a;
+        special_dead += d;
+
+        let entry = group_map.entry(gkey.clone()).or_insert_with(|| FactionCounterDto {
+            key: gkey,
+            label: glabel,
+            alive: 0,
+            dead: 0,
+        });
+        entry.alive += a;
+        entry.dead += d;
+    }
+
+    let mut special_groups: Vec<FactionCounterDto> = group_map.into_values().collect();
+    special_groups.sort_by(|a, b| (b.alive + b.dead).cmp(&(a.alive + a.dead)).then_with(|| a.label.cmp(&b.label)));
 
     let mut markers = Vec::new();
     let mut feed_raw: Vec<(NaiveDateTime, FeedEventDto)> = Vec::new();
@@ -1422,12 +1702,12 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
                 category: inst.category.to_string(),
                 role: inst.role.clone(),
                 label: label.clone(),
+                difficulty: inst.pmc_difficulty.clone(),
                 alive,
                 pos,
                 time: t.format("%H:%M:%S").to_string(),
                 zone: inst.zone.clone(),
                 killed_by_me: inst.killed_by_me,
-                difficulty: inst.pmc_difficulty.clone(),
             });
         }
 
@@ -1464,6 +1744,12 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
     feed_raw.sort_by(|a, b| b.0.cmp(&a.0));
     let feed = feed_raw.into_iter().take(35).map(|(_, f)| f).collect();
 
+    let now_local = Local::now().naive_local();
+    let (btr, btr_key) = match estimate_btr(raid, now_local) {
+        Some((dto, key)) => (Some(dto), key),
+        None => (None, String::new()),
+    };
+
     let diagnostic = if raid.ended {
         "레이드 종료".to_string()
     } else if has_ai_data {
@@ -1472,7 +1758,7 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
         "로그 연결됨 (상세 AI 기록 대기 · PvE 전용)".to_string()
     };
 
-    RaidSnapshotDto {
+    let snapshot = RaidSnapshotDto {
         map_id: raid.map_id.clone(),
         pool_map_id: raid.pool_map_id.clone(),
         raid_started: raid.started.is_some(),
@@ -1480,10 +1766,16 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
         has_ai_data,
         diagnostic,
         bosses,
+        special_groups,
+        btr,
         counters: RaidCountersDto {
             pmc_alive,
             pmc_dead,
             pmc_planned_waves,
+            pmc_easy_alive,
+            pmc_normal_alive,
+            pmc_hard_alive,
+            pmc_impossible_alive,
             scav_alive,
             scav_dead,
             sniper_alive,
@@ -1491,11 +1783,12 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
             special_alive,
             special_dead,
             player_kills: raid.player_kills,
-            pmc_easy_alive, pmc_normal_alive, pmc_hard_alive, pmc_impossible_alive
         },
         markers,
         feed,
-    }
+    };
+
+    (snapshot, btr_key)
 }
 
 fn find_latest_session_dir(logs_dir: &Path, session_re: &Regex) -> Option<PathBuf> {
@@ -1550,6 +1843,8 @@ pub fn spawn_raid_tracker(
         let mut reader = ReaderSession::new();
         let mut tracked_logs_dir: Option<PathBuf> = None;
         let mut last_emitted_map_key: Option<(String, String)> = None;
+        let mut last_btr_key = String::new();
+        let mut last_btr_tick = Instant::now();
         let mut first_poll_done = false;
 
         loop {
@@ -1578,6 +1873,7 @@ pub fn spawn_raid_tracker(
                 reader.reset();
                 reader.session_dir.clear();
                 last_emitted_map_key = None;
+                last_btr_key.clear();
                 first_poll_done = !force_rescan;
             }
 
@@ -1589,6 +1885,7 @@ pub fn spawn_raid_tracker(
                 reader.reset();
                 reader.session_dir = session_str.clone();
                 last_emitted_map_key = None;
+                last_btr_key.clear();
             }
 
             let Ok(dir_entries) = fs::read_dir(&session_path) else {
@@ -1722,15 +2019,26 @@ pub fn spawn_raid_tracker(
                 }
             }
 
-            if changed || !first_poll_done {
+            let btr_timer_due = !last_btr_key.is_empty() && last_btr_tick.elapsed() >= Duration::from_secs(2);
+
+            if changed || !first_poll_done || btr_timer_due {
                 let raids = rebuild_raids(&reader.events, &reader.session_dir);
                 if let Some(latest_raid) = raids.last() {
-                    let snapshot = build_snapshot(latest_raid, reader.has_ai_data);
-
-                    if let Ok(mut guard) = tracker_state.lock() {
-                        *guard = Some(snapshot.clone());
+                    let (snapshot, btr_key) = build_snapshot(latest_raid, reader.has_ai_data);
+                    let btr_changed = btr_key != last_btr_key;
+                    if btr_timer_due {
+                        last_btr_tick = Instant::now();
                     }
-                    let _ = app.emit("raid-state-updated", &snapshot);
+
+                    if changed || !first_poll_done || btr_changed {
+                        last_btr_key = btr_key;
+                        last_btr_tick = Instant::now();
+
+                        if let Ok(mut guard) = tracker_state.lock() {
+                            *guard = Some(snapshot.clone());
+                        }
+                        let _ = app.emit("raid-state-updated", &snapshot);
+                    }
 
                     if !snapshot.map_id.is_empty() && (!snapshot.raid_ended || force_rescan) {
                         let map_pair = (latest_raid.key.clone(), snapshot.map_id.clone());

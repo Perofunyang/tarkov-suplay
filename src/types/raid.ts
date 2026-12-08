@@ -19,9 +19,33 @@ export interface BossSummary {
   deadCount: number;
 }
 
+export interface FactionCounter {
+  key: string;
+  label: string;
+  alive: number;
+  dead: number;
+}
+
+export interface BtrStatus {
+  summary: string;
+  detail: string;
+  phase: "ready" | "moving" | "stopped" | "taxi" | "patrol" | "ended" | string;
+}
+
 export interface AiMarker {
   id: string;
-  category: "boss" | "follower" | "pmc" | "special" | "sniper" | "scav" | "btr" | string;
+  category:
+    | "boss"
+    | "follower"
+    | "pmc"
+    | "blackdiv"
+    | "vsrf"
+    | "civilian"
+    | "special"
+    | "sniper"
+    | "scav"
+    | "btr"
+    | string;
   role: string;
   label: string;
   difficulty: string;
@@ -75,6 +99,8 @@ export interface RaidSnapshot {
   hasAiData: boolean;
   diagnostic: string;
   bosses: BossSummary[];
+  specialGroups: FactionCounter[];
+  btr: BtrStatus | null;
   counters: RaidCounters;
   markers: AiMarker[];
   feed: FeedEvent[];

@@ -26,7 +26,7 @@ export function RaidHud({
 
   if (!snapshot) return null;
 
-  const { bosses, counters, feed } = snapshot;
+  const { bosses, counters, specialGroups, btr, feed } = snapshot;
 
   const diffParts: { key: string; label: string; count: number }[] = [
     { key: "imp", label: "임파", count: counters.pmcImpossibleAlive },
@@ -39,34 +39,45 @@ export function RaidHud({
     <div className="raid-hud" onPointerDown={(e) => e.stopPropagation()}>
       <div className="hud-summary-row">
         <div className="hud-counters">
-          <span className="cnt-pill pmc" title="생존 추정 PMC / 난이도별 분포 / 사망">
-            <span>
-              PMC {counters.pmcAlive}
-              {counters.pmcDead > 0 ? ` (✕${counters.pmcDead})` : ""}
-            </span>
-            {diffParts.map((d) => (
-              <span key={d.key} className={`pmc-diff-tag diff-${d.key}`}>
-                {d.label}
-                {d.count}
+          {(counters.pmcAlive > 0 || counters.pmcDead > 0 || counters.pmcPlannedWaves > 0) && (
+            <span className="cnt-pill pmc" title="생존 추정 PMC / 난이도별 분포 / 사망">
+              <span>
+                PMC {counters.pmcAlive}
+                {counters.pmcDead > 0 ? ` (✕${counters.pmcDead})` : ""}
               </span>
-            ))}
-          </span>
+              {diffParts.map((d) => (
+                <span key={d.key} className={`pmc-diff-tag diff-${d.key}`}>
+                  {d.label}
+                  {d.count}
+                </span>
+              ))}
+            </span>
+          )}
+
           <span className="cnt-pill scav" title="생존 추정 스캐브 / 사망 확인 스캐브">
             스캐브 {counters.scavAlive}
             {counters.scavDead > 0 ? ` (✕${counters.scavDead})` : ""}
           </span>
+
           {(counters.sniperAlive > 0 || counters.sniperDead > 0) && (
             <span className="cnt-pill sniper" title="저격 스캐브 (Marksman)">
               저격 {counters.sniperAlive}
               {counters.sniperDead > 0 ? ` (✕${counters.sniperDead})` : ""}
             </span>
           )}
-          {(counters.specialAlive > 0 || counters.specialDead > 0) && (
-            <span className="cnt-pill special" title="로그 / 레이더 / 블랙 디비전">
-              특수AI {counters.specialAlive}
-              {counters.specialDead > 0 ? ` (✕${counters.specialDead})` : ""}
+
+          {/* 스폰된 특수 진영(블랙 디비전, 러시아군, 로그, 레이더, 민간인) 동적 표시 */}
+          {specialGroups.map((g) => (
+            <span
+              key={g.key}
+              className={`cnt-pill faction-${g.key}`}
+              title={`${g.label} 생존 추정 / 사망`}
+            >
+              {g.label} {g.alive}
+              {g.dead > 0 ? ` (✕${g.dead})` : ""}
             </span>
-          )}
+          ))}
+
           <span className="cnt-pill kills" title="내 킬 수">
             내 킬 {counters.playerKills}
           </span>
@@ -94,6 +105,15 @@ export function RaidHud({
           </div>
         )}
       </div>
+
+      {/* BTR 실시간 위치 / 이동 상태 바 */}
+      {btr && (
+        <div className={`btr-bar phase-${btr.phase}`} title={btr.detail}>
+          <span className="btr-badge">BTR</span>
+          <span className="btr-text">{btr.summary}</span>
+          {btr.detail && <span className="btr-detail">{btr.detail}</span>}
+        </div>
+      )}
 
       {bosses.length > 0 && (
         <div className="hud-boss-row">
@@ -157,7 +177,7 @@ export function RaidHud({
         </div>
       )}
 
-      {/* 간소화 모드일 때는 지도 대신 HUD 바로 아래에 실시간 킬/스폰 알람 표시 */}
+      {/* 간소화 모드일 때 조금 더 크고 선명한 알람 표시 */}
       {compactMode && toasts.length > 0 && (
         <div className="compact-toast-stack">
           {toasts.map((t) => (

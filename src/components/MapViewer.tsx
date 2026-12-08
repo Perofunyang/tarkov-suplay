@@ -34,6 +34,12 @@ interface TileFloorLayer {
   extents: MapExtent[];
 }
 
+interface MarkerCluster {
+  key: string;
+  representative: AiMarker;
+  members: AiMarker[];
+}
+
 function applyRotation(latLng: L.LatLng, rotation: number): L.LatLng {
   if (!latLng.lng && !latLng.lat) {
     return L.latLng(0, 0);
@@ -277,75 +283,94 @@ function shouldShowMarker(marker: AiMarker, filters: MarkerFilters): boolean {
   if (!marker.alive && !filters.dead) return false;
   if (marker.category === "boss" || marker.category === "follower") return filters.boss;
   if (marker.category === "pmc") return filters.pmc;
-  if (marker.category === "special" || marker.category === "btr") return filters.special;
+  if (
+    marker.category === "special" ||
+    marker.category === "blackdiv" ||
+    marker.category === "vsrf" ||
+    marker.category === "civilian" ||
+    marker.category === "btr"
+  ) {
+    return filters.special;
+  }
   if (marker.category === "sniper") return filters.sniper;
   if (marker.category === "scav") return filters.scav;
   return true;
 }
 
-/// 같은 좌표(1.2m 이내)에 여러 명이 스폰·사망한 경우 화면 픽셀 기준으로 미세하게 옆으로 펼침
-function computePinOffsets(markers: AiMarker[]): Map<string, [number, number]> {
-  const offsets = new Map<string, [number, number]>();
-  const visited = new Array<boolean>(markers.length).fill(false);
+function difficultyRank(diff: string): number {
+  switch (diff) {
+    case "impossible":
+      return 4;
+    case "hard":
+      return 3;
+    case "normal":
+      return 2;
+    case "easy":
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+/// 같은 좌표(1.2m 이내) + 동일 상태/종류 핀을 하나의 숫자 배지 클러스터로 묶음
+function clusterMarkers(markers: AiMarker[]): MarkerCluster[] {
+  const clusters: MarkerCluster[] = [];
+  const used = new Array<boolean>(markers.length).fill(false);
 
   for (let i = 0; i < markers.length; i++) {
-    if (visited[i]) continue;
-    visited[i] = true;
-    const cluster: AiMarker[] = [markers[i]];
+    if (used[i]) continue;
+    used[i] = true;
+    const members: AiMarker[] = [markers[i]];
 
     for (let j = i + 1; j < markers.length; j++) {
-      if (visited[j]) continue;
+      if (used[j]) continue;
+      if (markers[i].alive !== markers[j].alive) continue;
+      if (markers[i].category !== markers[j].category) continue;
       const dx = markers[i].pos[0] - markers[j].pos[0];
       const dz = markers[i].pos[2] - markers[j].pos[2];
       if (dx * dx + dz * dz <= 1.2 * 1.2) {
-        visited[j] = true;
-        cluster.push(markers[j]);
+        used[j] = true;
+        members.push(markers[j]);
       }
     }
 
-    if (cluster.length === 1) {
-      offsets.set(cluster[0].id, [0, 0]);
-      continue;
-    }
+    // 대표 핀 선택: PMC라면 가장 높은 난이도, 사망이면 내 킬 우선
+    const representative = [...members].sort((a, b) => {
+      if (a.killedByMe !== b.killedByMe) return a.killedByMe ? -1 : 1;
+      return difficultyRank(b.difficulty) - difficultyRank(a.difficulty);
+    })[0];
 
-    cluster.sort((a, b) => a.id.localeCompare(b.id));
-
-    if (cluster.length === 2) {
-      offsets.set(cluster[0].id, [-7, 0]);
-      offsets.set(cluster[1].id, [7, 0]);
-    } else {
-      const radius = Math.min(8 + (cluster.length - 3) * 1.5, 16);
-      for (let k = 0; k < cluster.length; k++) {
-        const angle = -Math.PI / 2 + (2 * Math.PI * k) / cluster.length;
-        const ox = Math.round(Math.cos(angle) * radius);
-        const oy = Math.round(Math.sin(angle) * radius);
-        offsets.set(cluster[k].id, [ox, oy]);
-      }
-    }
+    clusters.push({
+      key: members.map((m) => m.id).sort().join("|"),
+      representative,
+      members,
+    });
   }
 
-  return offsets;
+  return clusters;
 }
 
-function buildMarkerIcon(marker: AiMarker, offset: [number, number]): L.DivIcon {
-  const [ox, oy] = offset;
-  const anchor: [number, number] = [9 - ox, 9 - oy];
+function buildClusterIcon(cluster: MarkerCluster): L.DivIcon {
+  const marker = cluster.representative;
+  const count = cluster.members.length;
+  const anyMyKill = cluster.members.some((m) => m.killedByMe);
+
   const diffCls =
     marker.category === "pmc" && marker.difficulty
       ? `diff-${marker.difficulty}`
       : "";
 
-  const showTag =
-    marker.category === "boss" ||
-    marker.category === "btr" ||
-    marker.role.toLowerCase().includes("blackdiv");
+  // 일반 블랙 디비전 대원은 텍스트 라벨 없이 핀 색상으로만 표시해 지도가 가려지지 않게 함 (보스/BTR만 라벨 표시)
+  const showTag = marker.category === "boss" || marker.category === "btr";
+  const countBadge =
+    count >= 2 ? `<span class="pin-count-badge">${count}</span>` : "";
 
   if (!marker.alive) {
     const cls = [
       "ai-pin-dead",
       `cat-${marker.category}`,
       diffCls,
-      marker.killedByMe ? "my-kill" : "",
+      anyMyKill ? "my-kill" : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -356,9 +381,9 @@ function buildMarkerIcon(marker: AiMarker, offset: [number, number]): L.DivIcon 
 
     return L.divIcon({
       className: "ai-pin-wrapper",
-      html: `<div class="${cls}">✕</div>${deadLabelHtml}`,
+      html: `<div class="${cls}">✕</div>${countBadge}${deadLabelHtml}`,
       iconSize: [18, 18],
-      iconAnchor: anchor,
+      iconAnchor: [9, 9],
     });
   }
 
@@ -371,9 +396,9 @@ function buildMarkerIcon(marker: AiMarker, offset: [number, number]): L.DivIcon 
 
   return L.divIcon({
     className: "ai-pin-wrapper",
-    html: `<div class="ai-pin-alive cat-${marker.category} ${diffCls}">${innerSymbol}</div>${labelHtml}`,
+    html: `<div class="ai-pin-alive cat-${marker.category} ${diffCls}">${innerSymbol}</div>${countBadge}${labelHtml}`,
     iconSize: [18, 18],
-    iconAnchor: anchor,
+    iconAnchor: [9, 9],
   });
 }
 
@@ -439,7 +464,6 @@ export function MapViewer({
   const latestDataRef = useRef({ mapConfig, svgContent });
   latestDataRef.current = { mapConfig, svgContent };
 
-  // 1. Leaflet 지도 생성
   useEffect(() => {
     const host = mapHostRef.current;
     const { mapConfig: cfg, svgContent: svg } = latestDataRef.current;
@@ -510,7 +534,6 @@ export function MapViewer({
     };
   }, [readyKey]);
 
-  // 2. 타일 모드 층 로드
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapConfig || mapConfig.svgPath || !effectiveTileFloor) return;
@@ -553,7 +576,6 @@ export function MapViewer({
     tileLayerRef.current = layer;
   }, [mapVersion, mapConfig, effectiveTileFloor]);
 
-  // 3. 층 선택 상태에 맞는 AI 핀 필터링
   const floorFilteredMarkers = useMemo(() => {
     const baseVisible = markers.filter((m) => shouldShowMarker(m, filters));
 
@@ -598,33 +620,41 @@ export function MapViewer({
     effectiveTileFloor,
   ]);
 
-  // 4. 필터링된 마커 지도에 그리기 (겹친 분대 핀은 옆으로 살짝 펼침)
   useEffect(() => {
     const group = aiLayerRef.current;
     if (!group) return;
 
     group.clearLayers();
-    const offsets = computePinOffsets(floorFilteredMarkers);
+    const clusters = clusterMarkers(floorFilteredMarkers);
 
-    for (const m of floorFilteredMarkers) {
-      const latLng = L.latLng(m.pos[2], m.pos[0]);
-      const offset = offsets.get(m.id) ?? [0, 0];
-      const icon = buildMarkerIcon(m, offset);
-      const statusText = m.alive
-        ? "생존 추정 (스폰 좌표)"
-        : m.killedByMe
-          ? "사망 확인 · 내 킬"
-          : "사망 확인";
-      const zoneText = m.zone ? `<br/>구역: ${m.zone}` : "";
-      const tip = `<b>${m.label}</b><br/>${statusText}<br/>시각: ${m.time} · 고도 ${m.pos[1].toFixed(1)}m${zoneText}`;
+    for (const c of clusters) {
+      const rep = c.representative;
+      const latLng = L.latLng(rep.pos[2], rep.pos[0]);
+      const icon = buildClusterIcon(c);
+
+      let tip: string;
+      if (c.members.length === 1) {
+        const statusText = rep.alive
+          ? "생존 추정 (스폰 좌표)"
+          : rep.killedByMe
+            ? "사망 확인 · 내 킬"
+            : "사망 확인";
+        const zoneText = rep.zone ? `<br/>구역: ${rep.zone}` : "";
+        tip = `<b>${rep.label}</b><br/>${statusText}<br/>시각: ${rep.time} · 고도 ${rep.pos[1].toFixed(1)}m${zoneText}`;
+      } else {
+        const lines = c.members
+          .map((m) => `• ${m.label}${m.killedByMe ? " [내 킬]" : ""}`)
+          .join("<br/>");
+        const stateTitle = rep.alive ? "겹친 스폰" : "겹친 사망";
+        tip = `<b>${stateTitle} (${c.members.length}명)</b><br/>${lines}<br/>고도 ${rep.pos[1].toFixed(1)}m`;
+      }
 
       L.marker(latLng, { icon, interactive: !clickThrough })
-        .bindTooltip(tip, { direction: "top", offset: [offset[0], offset[1] - 8] })
+        .bindTooltip(tip, { direction: "top", offset: [0, -8] })
         .addTo(group);
     }
   }, [mapVersion, floorFilteredMarkers, clickThrough]);
 
-  // 5. SVG 층 가시성 제어
   useEffect(() => {
     if (!isSvgMode || svgFloors.length === 0) return;
 
@@ -656,7 +686,6 @@ export function MapViewer({
     });
   }, [isSvgMode, svgFloors, activeSvgFloor, soloSvgFloor]);
 
-  // 6. 클릭 투과 모드 제어
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;

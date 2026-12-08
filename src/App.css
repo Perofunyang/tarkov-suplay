@@ -892,3 +892,138 @@ body,
   border-color: #ef4444;
   color: #e879f9;
 }
+
+/* ===== BTR Bar, Dynamic Factions, Cluster Badge, Larger Compact Toasts ===== */
+.btr-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  background: rgba(30, 58, 138, 0.35);
+  border: 1px solid rgba(96, 165, 250, 0.55);
+  color: #dbeafe;
+}
+
+.btr-bar.phase-ready,
+.btr-bar.phase-moving {
+  border-color: rgba(56, 189, 248, 0.85);
+}
+
+.btr-bar.phase-taxi {
+  background: rgba(120, 53, 15, 0.4);
+  border-color: rgba(251, 191, 36, 0.7);
+  color: #fef3c7;
+}
+
+.btr-badge {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #2563eb;
+  color: #fff;
+}
+
+.btr-text {
+  font-weight: 600;
+}
+
+.btr-detail {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: #93c5fd;
+}
+
+.cnt-pill.faction-blackdiv {
+  background: rgba(17, 24, 39, 0.92);
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.75);
+}
+
+.cnt-pill.faction-vsrf {
+  background: rgba(20, 83, 45, 0.55);
+  color: #bbf7d0;
+  border-color: rgba(34, 197, 94, 0.55);
+}
+
+.cnt-pill.faction-civilian {
+  background: rgba(51, 65, 85, 0.7);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+.cnt-pill.faction-rogue,
+.cnt-pill.faction-raider {
+  color: #a5f3fc;
+  border-color: rgba(34, 211, 238, 0.45);
+}
+
+/* 진영별 핀 색상 (블랙 디비전 = 검정+빨강, 러시아군 = 진초록, 민간인 = 회청) */
+.ai-pin-alive.cat-blackdiv {
+  width: 11px;
+  height: 11px;
+  background: #0f172a;
+  border: 2px solid #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.8);
+}
+
+.ai-pin-alive.cat-vsrf {
+  width: 10px;
+  height: 10px;
+  background: #16a34a;
+  border: 1.5px solid #dcfce7;
+}
+
+.ai-pin-alive.cat-civilian {
+  width: 9px;
+  height: 9px;
+  background: #94a3b8;
+  border: 1.5px solid #f1f5f9;
+}
+
+.ai-pin-dead.cat-blackdiv {
+  color: #f87171;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(239, 68, 68, 0.75);
+}
+
+.ai-pin-dead.cat-vsrf {
+  color: #4ade80;
+}
+
+.ai-pin-dead.cat-civilian {
+  color: #cbd5e1;
+}
+
+/* 겹친 분대 핀 우측 상단 숫자 배지 */
+.pin-count-badge {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #0f172a;
+  color: #fef08a;
+  border: 1px solid #f59e0b;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 11px;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+/* 간소화 모드 알람 크기 확대 */
+.compact-toast-stack .toast-item {
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+
+.compact-toast-stack .toast-time {
+  font-size: 11px;
+}
