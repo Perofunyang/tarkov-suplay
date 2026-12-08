@@ -6,6 +6,7 @@ import { RaidHud } from "./components/RaidHud";
 import { SettingsModal } from "./components/SettingsModal";
 import { MapConfig } from "./types/map";
 import {
+  FeedEvent,
   LoggingStatus,
   MarkerFilters,
   RaidSnapshot,
@@ -27,6 +28,7 @@ function App() {
   const [svgContent, setSvgContent] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [shortcutWarnings, setShortcutWarnings] = useState<string[]>([]);
 
   const [loggingStatus, setLoggingStatus] = useState<LoggingStatus | null>(null);
   const [raidSnapshot, setRaidSnapshot] = useState<RaidSnapshot | null>(null);
@@ -42,11 +44,98 @@ function App() {
 
   const [toastEnabled, setToastEnabled] = useState(true);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
+
+  const mapsRef = useRef<MapConfig[]>([]);
+  mapsRef.current = maps;
+  const lastRaidKeyRef = useRef<string>("");
   const seenFeedIdsRef = useRef<Set<string>>(new Set());
   const initializedFeedRef = useRef(false);
   const toastEnabledRef = useRef(toastEnabled);
   toastEnabledRef.current = toastEnabled;
+  const toastSeqRef = useRef(0);
+  const toastTimersRef = useRef<Set<number>>(new Set());
   const compactContainerRef = useRef<HTMLDivElement>(null);
+
+  const resolveMapId = (rawMapId: string, list: MapConfig[]) => {
+    const target = list.find(
+      (m) => m.id === rawMapId || m.aliases.includes(rawMapId)
+    );
+    return target ? target.id : rawMapId;
+  };
+
+  const pushToasts = (events: FeedEvent[]) => {
+    const popupTargets = events.filter(
+      (ev) =>
+        ev.kind === "death" ||
+        ev.kind === "plan" ||
+        (ev.kind === "spawn" &&
+          (ev.category === "boss" || ev.category === "special"))
+    );
+    if (popupTargets.length === 0) return;
+
+    const priority = (ev: FeedEvent) =>
+      ev.kind === "death" ? 0 : ev.category === "boss" || ev.kind === "plan" ? 1 : 2;
+    const ordered = [...popupTargets]
+      .sort((a, b) => priority(a) - priority(b))
+      .slice(0, 4);
+
+    const created: ToastNotice[] = ordered.map((ev) => {
+      toastSeqRef.current += 1;
+      return {
+        id: `${ev.id}_${toastSeqRef.current}`,
+        kind: ev.kind,
+        category: ev.category,
+        text: ev.text,
+        time: ev.time,
+        killedByMe: ev.killedByMe,
+      };
+    });
+
+    setToasts((prev) => [...created, ...prev].slice(0, 4));
+
+    for (const item of created) {
+      const timerId = window.setTimeout(() => {
+        toastTimersRef.current.delete(timerId);
+        setToasts((prev) => prev.filter((t) => t.id !== item.id));
+      }, 4500);
+      toastTimersRef.current.add(timerId);
+    }
+  };
+
+  const handleSnapshot = (snap: RaidSnapshot, fromInitialMount: boolean) => {
+    setRaidSnapshot(snap);
+
+    const raidChanged =
+      Boolean(snap.raidKey) && snap.raidKey !== lastRaidKeyRef.current;
+    if (raidChanged) {
+      lastRaidKeyRef.current = snap.raidKey;
+      seenFeedIdsRef.current.clear();
+    }
+
+    if (snap.feed.length === 0) {
+      seenFeedIdsRef.current.clear();
+      initializedFeedRef.current = true;
+      return;
+    }
+
+    const newEvents = snap.feed.filter(
+      (ev) => !seenFeedIdsRef.current.has(ev.id)
+    );
+    for (const ev of snap.feed) {
+      seenFeedIdsRef.current.add(ev.id);
+    }
+
+    if (fromInitialMount || !initializedFeedRef.current) {
+      initializedFeedRef.current = true;
+      return;
+    }
+
+    if (!toastEnabledRef.current || snap.raidEnded || newEvents.length === 0) {
+      return;
+    }
+
+    pushToasts(newEvents);
+  };
 
   const refreshLoggingStatus = () => {
     invoke<LoggingStatus>("get_logging_status")
@@ -58,9 +147,15 @@ function App() {
     setLoading(true);
     invoke<MapConfig[]>("get_map_configs")
       .then((list) => {
+        mapsRef.current = list;
         setMaps(list);
-        if (list.length > 0 && !list.some((m) => m.id === selectedMapId)) {
-          setSelectedMapId(list[0].id);
+        if (list.length > 0) {
+          setSelectedMapId((prev) => {
+            const matched = list.find(
+              (m) => m.id === prev || m.aliases.includes(prev)
+            );
+            return matched ? matched.id : list[0].id;
+          });
         }
         setError(null);
       })
@@ -68,9 +163,20 @@ function App() {
       .finally(() => setLoading(false));
 
     refreshLoggingStatus();
+    invoke<string[]>("get_shortcut_warnings")
+      .then(setShortcutWarnings)
+      .catch(console.error);
+
     invoke<RaidSnapshot | null>("get_raid_snapshot")
       .then((snap) => {
-        if (snap) setRaidSnapshot(snap);
+        if (!snap) return;
+        handleSnapshot(snap, true);
+        if (snap.mapId && !snap.raidEnded) {
+          setSelectedMapId(resolveMapId(snap.mapId, mapsRef.current));
+          setMapSourceMode(
+            `자동 감지 (${snap.hasAiData ? "PvE 상세 로그" : "레이드 로그"})`
+          );
+        }
       })
       .catch(console.error);
   }, []);
@@ -81,84 +187,60 @@ function App() {
   );
 
   useEffect(() => {
-    const unlistenClick = listen<boolean>("overlay-click-through", (e) => {
-      setClickThrough(e.payload);
-      if (e.payload) setShowSettings(false);
-    });
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
 
-    const unlistenCompact = listen<boolean>("overlay-compact-mode", (e) => {
-      setCompactMode(e.payload);
-      if (e.payload) setShowSettings(false);
-    });
+    const bindListener = (promise: Promise<() => void>) => {
+      promise
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+          } else {
+            unlisteners.push(unlisten);
+          }
+        })
+        .catch(console.error);
+    };
 
-    const unlistenRaidMap = listen<RaidMapDetectedPayload>("raid-map-detected", (e) => {
-      const target = maps.find(
-        (m) => m.id === e.payload.mapId || m.aliases.includes(e.payload.mapId)
-      );
-      setSelectedMapId(target ? target.id : e.payload.mapId);
-      setMapSourceMode(`자동 감지 (${e.payload.source})`);
-    });
+    bindListener(
+      listen<boolean>("overlay-click-through", (e) => {
+        setClickThrough(e.payload);
+        if (e.payload) setShowSettings(false);
+      })
+    );
 
-    const unlistenSnapshot = listen<RaidSnapshot>("raid-state-updated", (e) => {
-      const snap = e.payload;
-      setRaidSnapshot(snap);
+    bindListener(
+      listen<boolean>("overlay-compact-mode", (e) => {
+        setCompactMode(e.payload);
+        if (e.payload) setShowSettings(false);
+      })
+    );
 
-      if (snap.feed.length === 0) {
-        seenFeedIdsRef.current.clear();
-        initializedFeedRef.current = true;
-        return;
-      }
+    bindListener(
+      listen<RaidMapDetectedPayload>("raid-map-detected", (e) => {
+        setSelectedMapId(resolveMapId(e.payload.mapId, mapsRef.current));
+        setMapSourceMode(`자동 감지 (${e.payload.source})`);
+      })
+    );
 
-      const newEvents = snap.feed.filter((ev) => !seenFeedIdsRef.current.has(ev.id));
-      for (const ev of snap.feed) {
-        seenFeedIdsRef.current.add(ev.id);
-      }
-
-      if (!initializedFeedRef.current) {
-        initializedFeedRef.current = true;
-        return;
-      }
-
-      if (!toastEnabledRef.current || newEvents.length === 0 || newEvents.length > 5) {
-        return;
-      }
-
-      const popupTargets = newEvents.filter(
-        (ev) =>
-          ev.kind === "death" ||
-          ev.kind === "plan" ||
-          (ev.kind === "spawn" && (ev.category === "boss" || ev.category === "special"))
-      );
-
-      if (popupTargets.length === 0) return;
-
-      const created: ToastNotice[] = popupTargets.map((ev) => ({
-        id: `${ev.id}_${Date.now()}`,
-        kind: ev.kind,
-        category: ev.category,
-        text: ev.text,
-        time: ev.time,
-        killedByMe: ev.killedByMe,
-      }));
-
-      setToasts((prev) => [...created, ...prev].slice(0, 4));
-
-      for (const item of created) {
-        setTimeout(() => {
-          setToasts((prev) => prev.filter((t) => t.id !== item.id));
-        }, 4500);
-      }
-    });
+    bindListener(
+      listen<RaidSnapshot>("raid-state-updated", (e) => {
+        handleSnapshot(e.payload, false);
+      })
+    );
 
     return () => {
-      unlistenClick.then((fn) => fn());
-      unlistenCompact.then((fn) => fn());
-      unlistenRaidMap.then((fn) => fn());
-      unlistenSnapshot.then((fn) => fn());
+      disposed = true;
+      for (const fn of unlisteners) {
+        fn();
+      }
+      for (const timerId of toastTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      toastTimersRef.current.clear();
     };
-  }, [maps]);
+  }, []);
 
-  // 간소화 모드일 때 내용 높이에 맞춰 창 높이를 자동으로 딱 맞게 조절
   useEffect(() => {
     if (!compactMode) return;
     const raf = requestAnimationFrame(() => {
@@ -238,10 +320,9 @@ function App() {
       }`}
     >
       <div className="drag-bar" data-tauri-drag-region>
-        <span>TARKOV SUPLAY — {currentMap?.nameKo ?? selectedMapId}</span>
+        <span>TARKOV SUPLAY · {currentMap?.nameKo ?? selectedMapId}</span>
         <span>
-          {compactMode ? "간소 (Alt+M)" : ""}
-          {compactMode ? " · " : ""}
+          {compactMode ? "간소 (Alt+M) · " : ""}
           {clickThrough ? "플레이 (Alt+O)" : "편집 (Alt+O)"}
         </span>
       </div>
@@ -270,7 +351,7 @@ function App() {
             onClick={handleToggleCompact}
             title="지도 접고 숫자/킬알람만 보기 (단축키: Alt+M)"
           >
-            {compactMode ? "지도 펴기 (Alt+M)" : "간소화"}
+            {compactMode ? "지도 열기 (Alt+M)" : "간소화"}
           </button>
 
           {!compactMode && (
@@ -299,12 +380,18 @@ function App() {
 
       {!compactMode && (
         <div className="status-bar">
-          <span className={raidSnapshot?.hasAiData ? "badge-auto" : ""}>
-            {raidSnapshot ? raidSnapshot.diagnostic : `상태: ${mapSourceMode}`}
-            {raidSnapshot?.poolMapId &&
-              raidSnapshot.poolMapId !== raidSnapshot.mapId &&
-              ` · 변칙 스폰(${raidSnapshot.poolMapId})`}
-          </span>
+          {shortcutWarnings.length > 0 ? (
+            <span className="warn-text">
+              단축키 충돌 ({shortcutWarnings.join(", ")})
+            </span>
+          ) : (
+            <span className={raidSnapshot?.hasAiData ? "badge-auto" : ""}>
+              {raidSnapshot ? raidSnapshot.diagnostic : `상태: ${mapSourceMode}`}
+              {raidSnapshot?.poolMapId &&
+                raidSnapshot.poolMapId !== raidSnapshot.mapId &&
+                ` · 변칙 스폰(${raidSnapshot.poolMapId})`}
+            </span>
+          )}
           <span>
             {loggingStatus?.logsDir
               ? loggingStatus.traceReady
@@ -326,7 +413,6 @@ function App() {
         toasts={toasts}
       />
 
-      {/* 간소화 모드일 때도 MapViewer를 언마운트하지 않고 숨겨두어, 다시 펼칠 때 층/배율이 그대로 유지됨 */}
       <div
         style={{
           display: compactMode ? "none" : "flex",

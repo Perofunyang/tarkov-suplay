@@ -6,28 +6,37 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalSize, Size, State};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, Size, State};
 
 pub struct CompactWindowState {
     pub is_compact: Arc<AtomicBool>,
-    pub saved_normal_size: Arc<Mutex<Option<PhysicalSize<u32>>>>,
+    pub saved_normal_size: Arc<Mutex<Option<LogicalSize<f64>>>>,
 }
 
-fn apply_compact_toggle(app: &AppHandle, is_compact: &AtomicBool, saved_size: &Mutex<Option<PhysicalSize<u32>>>) -> bool {
+pub struct ShortcutWarningState {
+    pub failed_shortcuts: Arc<Mutex<Vec<String>>>,
+}
+
+fn apply_compact_toggle(
+    app: &AppHandle,
+    is_compact: &AtomicBool,
+    saved_size: &Mutex<Option<LogicalSize<f64>>>,
+) -> bool {
     let next = !is_compact.load(Ordering::Relaxed);
     is_compact.store(next, Ordering::Relaxed);
 
     if let Some(window) = app.get_webview_window("main") {
         if next {
-            if let Ok(cur) = window.inner_size() {
-                if let Ok(mut guard) = saved_size.lock() {
-                    *guard = Some(cur);
-                }
+            if let Ok(cur) = window.inner_size()
+                && let Ok(mut guard) = saved_size.lock()
+            {
+                let scale = window.scale_factor().unwrap_or(1.0);
+                *guard = Some(cur.to_logical::<f64>(scale));
             }
-        } else if let Ok(guard) = saved_size.lock() {
-            if let Some(prev) = *guard {
-                let _ = window.set_size(Size::Physical(prev));
-            }
+        } else if let Ok(guard) = saved_size.lock()
+            && let Some(prev) = *guard
+        {
+            let _ = window.set_size(Size::Logical(prev));
         }
         let _ = window.emit("overlay-compact-mode", next);
     }
@@ -52,9 +61,18 @@ fn set_compact_height(app: AppHandle, state: State<CompactWindowState>, height: 
             .map(|s| s.to_logical::<f64>(scale).width)
             .unwrap_or(440.0)
             .max(320.0);
-        let target_h = height.clamp(84.0, 420.0);
+        let target_h = height.clamp(84.0, 560.0);
         let _ = window.set_size(Size::Logical(LogicalSize::new(cur_w, target_h)));
     }
+}
+
+#[tauri::command]
+fn get_shortcut_warnings(state: State<ShortcutWarningState>) -> Vec<String> {
+    state
+        .failed_shortcuts
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -62,6 +80,7 @@ pub fn run() {
     let click_through = Arc::new(AtomicBool::new(false));
     let compact_flag = Arc::new(AtomicBool::new(false));
     let saved_normal_size = Arc::new(Mutex::new(None));
+    let failed_shortcuts = Arc::new(Mutex::new(Vec::<String>::new()));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -90,43 +109,64 @@ pub fn run() {
                 is_compact: compact_flag.clone(),
                 saved_normal_size: saved_normal_size.clone(),
             });
+            app.manage(ShortcutWarningState {
+                failed_shortcuts: failed_shortcuts.clone(),
+            });
 
             #[cfg(desktop)]
             {
-                use tauri_plugin_global_shortcut::{Code, Modifiers, ShortcutState};
+                use tauri_plugin_global_shortcut::{
+                    Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
+                };
 
                 let ct_flag = click_through.clone();
                 let cp_flag = compact_flag.clone();
                 let cp_size = saved_normal_size.clone();
 
-                app.handle().plugin(
-                    tauri_plugin_global_shortcut::Builder::new()
-                        .with_shortcuts(["alt+o", "alt+h", "alt+m"])?
-                        .with_handler(move |app, shortcut, event| {
-                            if event.state == ShortcutState::Pressed {
-                                if shortcut.matches(Modifiers::ALT, Code::KeyO) {
-                                    let next = !ct_flag.load(Ordering::Relaxed);
-                                    ct_flag.store(next, Ordering::Relaxed);
+                let plugin = tauri_plugin_global_shortcut::Builder::new()
+                    .with_handler(move |app, shortcut, event| {
+                        if event.state == ShortcutState::Pressed {
+                            if shortcut.matches(Modifiers::ALT, Code::KeyO) {
+                                let next = !ct_flag.load(Ordering::Relaxed);
+                                ct_flag.store(next, Ordering::Relaxed);
 
-                                    if let Some(window) = app.get_webview_window("main") {
-                                        let _ = window.set_ignore_cursor_events(next);
-                                        let _ = window.emit("overlay-click-through", next);
-                                    }
-                                } else if shortcut.matches(Modifiers::ALT, Code::KeyH) {
-                                    if let Some(window) = app.get_webview_window("main") {
-                                        if window.is_visible().unwrap_or(true) {
-                                            let _ = window.hide();
-                                        } else {
-                                            let _ = window.show();
-                                        }
-                                    }
-                                } else if shortcut.matches(Modifiers::ALT, Code::KeyM) {
-                                    apply_compact_toggle(app, &cp_flag, &cp_size);
+                                if let Some(window) = app.get_webview_window("main") {
+                                    let _ = window.set_ignore_cursor_events(next);
+                                    let _ = window.emit("overlay-click-through", next);
                                 }
+                            } else if shortcut.matches(Modifiers::ALT, Code::KeyH) {
+                                if let Some(window) = app.get_webview_window("main") {
+                                    if window.is_visible().unwrap_or(true) {
+                                        let _ = window.hide();
+                                    } else {
+                                        let _ = window.show();
+                                    }
+                                }
+                            } else if shortcut.matches(Modifiers::ALT, Code::KeyM) {
+                                apply_compact_toggle(app, &cp_flag, &cp_size);
                             }
-                        })
-                        .build(),
-                )?;
+                        }
+                    })
+                    .build();
+
+                if let Err(err) = app.handle().plugin(plugin) {
+                    if let Ok(mut g) = failed_shortcuts.lock() {
+                        g.push(format!("플러그인 오류: {err}"));
+                    }
+                } else {
+                    let shortcuts = [
+                        ("Alt+O", Shortcut::new(Some(Modifiers::ALT), Code::KeyO)),
+                        ("Alt+H", Shortcut::new(Some(Modifiers::ALT), Code::KeyH)),
+                        ("Alt+M", Shortcut::new(Some(Modifiers::ALT), Code::KeyM)),
+                    ];
+                    for (label, sc) in shortcuts {
+                        if app.global_shortcut().register(sc).is_err()
+                            && let Ok(mut g) = failed_shortcuts.lock()
+                        {
+                            g.push(label.to_string());
+                        }
+                    }
+                }
             }
 
             Ok(())
@@ -144,6 +184,7 @@ pub fn run() {
             raid_tracker::rescan_logs,
             toggle_compact_mode,
             set_compact_height,
+            get_shortcut_warnings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

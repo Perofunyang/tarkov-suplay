@@ -98,6 +98,7 @@ pub struct RaidCountersDto {
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RaidSnapshotDto {
+    pub raid_key: String,
     pub map_id: String,
     pub pool_map_id: String,
     pub raid_started: bool,
@@ -930,9 +931,9 @@ fn rebuild_raids(events: &[LogEvent], session_dir: &str) -> Vec<RaidState> {
                 } else if is_count0 {
                     false
                 } else {
-                    !cur.map_id.is_empty()
+                    !cur.pool_map_id.is_empty()
                         && !norm_map.is_empty()
-                        && !cur.map_id.eq_ignore_ascii_case(&norm_map)
+                        && !cur.pool_map_id.eq_ignore_ascii_case(&norm_map)
                 };
 
                 if raid_changed || map_changed {
@@ -1759,6 +1760,7 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> (RaidSnapshotDto, Stri
     };
 
     let snapshot = RaidSnapshotDto {
+        raid_key: raid.key.clone(),
         map_id: raid.map_id.clone(),
         pool_map_id: raid.pool_map_id.clone(),
         raid_started: raid.started.is_some(),
@@ -1832,6 +1834,23 @@ fn find_latest_session_dir(logs_dir: &Path, session_re: &Regex) -> Option<PathBu
     latest_mtime.map(|(_, p)| p)
 }
 
+fn log_file_priority(path: &Path) -> u8 {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if name.contains("application") {
+        0
+    } else if name.contains("backend") {
+        1
+    } else if name.contains("output") {
+        2
+    } else {
+        3
+    }
+}
+
 pub fn spawn_raid_tracker(
     app: AppHandle,
     config_state: Arc<Mutex<AppConfig>>,
@@ -1846,9 +1865,16 @@ pub fn spawn_raid_tracker(
         let mut last_btr_key = String::new();
         let mut last_btr_tick = Instant::now();
         let mut first_poll_done = false;
+        let mut pending_force_rescan = false;
+        let mut pending_emit = false;
+        let mut catchup_rounds: u32 = 0;
 
         loop {
-            std::thread::sleep(Duration::from_millis(650));
+            std::thread::sleep(if catchup_rounds > 0 {
+                Duration::from_millis(5)
+            } else {
+                Duration::from_millis(650)
+            });
 
             let logs_dir = config_state
                 .lock()
@@ -1860,6 +1886,9 @@ pub fn spawn_raid_tracker(
                 tracked_logs_dir = None;
                 reader.reset();
                 reader.session_dir.clear();
+                pending_emit = false;
+                pending_force_rescan = false;
+                catchup_rounds = 0;
                 continue;
             };
 
@@ -1868,16 +1897,23 @@ pub fn spawn_raid_tracker(
                 .map(|mut f| std::mem::replace(&mut *f, false))
                 .unwrap_or(false);
 
+            if force_rescan {
+                pending_force_rescan = true;
+            }
+
             if tracked_logs_dir.as_ref() != Some(&base_logs) || force_rescan {
                 tracked_logs_dir = Some(base_logs.clone());
                 reader.reset();
                 reader.session_dir.clear();
                 last_emitted_map_key = None;
                 last_btr_key.clear();
-                first_poll_done = !force_rescan;
+                first_poll_done = false;
+                pending_emit = false;
+                catchup_rounds = 0;
             }
 
             let Some(session_path) = find_latest_session_dir(&base_logs, &matchers.session_re) else {
+                catchup_rounds = 0;
                 continue;
             };
             let session_str = session_path.to_string_lossy().to_string();
@@ -1886,9 +1922,13 @@ pub fn spawn_raid_tracker(
                 reader.session_dir = session_str.clone();
                 last_emitted_map_key = None;
                 last_btr_key.clear();
+                first_poll_done = false;
+                pending_emit = false;
+                catchup_rounds = 0;
             }
 
             let Ok(dir_entries) = fs::read_dir(&session_path) else {
+                catchup_rounds = 0;
                 continue;
             };
             let mut files: Vec<PathBuf> = dir_entries
@@ -1901,13 +1941,21 @@ pub fn spawn_raid_tracker(
                             .is_some_and(|n| matchers.log_file_re.is_match(n))
                 })
                 .collect();
-            files.sort();
+            files.sort_by_key(|p| (log_file_priority(p), p.clone()));
 
             let has_canonical = files.iter().any(|p| {
-                let n = p.file_name().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+                let n = p
+                    .file_name()
+                    .and_then(|x| x.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
                 n.contains("aidata")
             }) && files.iter().any(|p| {
-                let n = p.file_name().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+                let n = p
+                    .file_name()
+                    .and_then(|x| x.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
                 n.contains("application")
             });
 
@@ -1926,15 +1974,15 @@ pub fn spawn_raid_tracker(
             if need_replay {
                 reader.reset();
                 reader.session_dir = session_str.clone();
+                pending_emit = false;
+                catchup_rounds = 0;
             }
 
             let mut changed = false;
+            let mut caught_up = true;
             let mut budget: usize = 8 * 1024 * 1024;
 
             for file_path in &files {
-                if budget == 0 {
-                    break;
-                }
                 let file_key = file_path.to_string_lossy().to_string();
                 let Ok(meta) = fs::metadata(file_path) else {
                     continue;
@@ -1951,6 +1999,10 @@ pub fn spawn_raid_tracker(
                 });
 
                 if file_len <= cursor.offset {
+                    continue;
+                }
+                if budget == 0 {
+                    caught_up = false;
                     continue;
                 }
 
@@ -1972,6 +2024,9 @@ pub fn spawn_raid_tracker(
                 chunk.truncate(read_n);
                 budget -= read_n;
                 cursor.offset += read_n as u64;
+                if cursor.offset < file_len {
+                    caught_up = false;
+                }
 
                 cursor.tail.extend_from_slice(&chunk);
                 let Some(last_nl) = cursor.tail.iter().rposition(|&b| b == b'\n') else {
@@ -2011,17 +2066,36 @@ pub fn spawn_raid_tracker(
                         time_only,
                         cursor.last_ts,
                     ) {
+                        let affects_snapshot = !matches!(ev.kind, EventKind::Hit);
                         if reader.seen_keys.insert(ev.key.clone()) {
                             reader.events.push(ev);
-                            changed = true;
+                            if affects_snapshot {
+                                changed = true;
+                            }
                         }
                     }
                 }
             }
 
-            let btr_timer_due = !last_btr_key.is_empty() && last_btr_tick.elapsed() >= Duration::from_secs(2);
+            if changed {
+                pending_emit = true;
+            }
 
-            if changed || !first_poll_done || btr_timer_due {
+            if !caught_up && catchup_rounds < 32 {
+                catchup_rounds += 1;
+                continue;
+            }
+            catchup_rounds = 0;
+
+            let effective_changed = pending_emit;
+            pending_emit = false;
+            let effective_rescan = pending_force_rescan;
+            pending_force_rescan = false;
+
+            let btr_timer_due =
+                !last_btr_key.is_empty() && last_btr_tick.elapsed() >= Duration::from_secs(2);
+
+            if effective_changed || !first_poll_done || btr_timer_due {
                 let raids = rebuild_raids(&reader.events, &reader.session_dir);
                 if let Some(latest_raid) = raids.last() {
                     let (snapshot, btr_key) = build_snapshot(latest_raid, reader.has_ai_data);
@@ -2030,7 +2104,7 @@ pub fn spawn_raid_tracker(
                         last_btr_tick = Instant::now();
                     }
 
-                    if changed || !first_poll_done || btr_changed {
+                    if effective_changed || !first_poll_done || btr_changed {
                         last_btr_key = btr_key;
                         last_btr_tick = Instant::now();
 
@@ -2040,7 +2114,7 @@ pub fn spawn_raid_tracker(
                         let _ = app.emit("raid-state-updated", &snapshot);
                     }
 
-                    if !snapshot.map_id.is_empty() && (!snapshot.raid_ended || force_rescan) {
+                    if !snapshot.map_id.is_empty() && (!snapshot.raid_ended || effective_rescan) {
                         let map_pair = (latest_raid.key.clone(), snapshot.map_id.clone());
                         if last_emitted_map_key.as_ref() != Some(&map_pair) {
                             last_emitted_map_key = Some(map_pair);

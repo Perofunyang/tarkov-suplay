@@ -521,6 +521,7 @@ export function MapViewer({
     setMapVersion((v) => v + 1);
 
     const ro = new ResizeObserver(() => {
+      if (host.clientWidth === 0 || host.clientHeight === 0) return;
       map.invalidateSize({ animate: false });
     });
     ro.observe(host);

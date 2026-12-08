@@ -92,6 +92,7 @@ export interface RaidCounters {
 }
 
 export interface RaidSnapshot {
+  raidKey: string;
   mapId: string;
   poolMapId: string;
   raidStarted: boolean;
