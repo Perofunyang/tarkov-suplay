@@ -45,6 +45,7 @@ pub struct AiMarkerDto {
     pub time: String,
     pub zone: String,
     pub killed_by_me: bool,
+    pub difficulty: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -71,6 +72,10 @@ pub struct RaidCountersDto {
     pub special_alive: usize,
     pub special_dead: usize,
     pub player_kills: usize,
+    pub pmc_easy_alive: usize,
+    pub pmc_normal_alive: usize,
+    pub pmc_hard_alive: usize,
+    pub pmc_impossible_alive: usize,
 }
 
 #[derive(Serialize, Clone)]
@@ -1283,6 +1288,16 @@ fn default_bosses_for_map(map_id: &str) -> &'static [&'static str] {
     }
 }
 
+fn korean_difficulty(diff: &str) -> &'static str {
+    match diff {
+        "impossible" => "임파서블",
+        "hard" => "하드",
+        "normal" => "노멀",
+        "easy" => "이지",
+        _ => "",
+    }
+}
+
 fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
     let mut bosses = Vec::new();
     let mut seen_boss_roles = HashSet::new();
@@ -1351,6 +1366,11 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
     let pmc_dead = pmc_all.len() - pmc_alive;
     let pmc_planned_waves: usize = raid.pmcs.values().map(|p| p.planned_waves).sum();
 
+    let pmc_easy_alive = pmc_all.iter().filter(|i| i.died_at.is_none() && i.pmc_difficulty == "easy").count();
+    let pmc_normal_alive = pmc_all.iter().filter(|i| i.died_at.is_none() && i.pmc_difficulty == "normal").count();
+    let pmc_hard_alive = pmc_all.iter().filter(|i| i.died_at.is_none() && i.pmc_difficulty == "hard").count();
+    let pmc_impossible_alive = pmc_all.iter().filter(|i| i.died_at.is_none() && i.pmc_difficulty == "impossible").count();
+
     let scav_alive = raid.scavs.iter().filter(|i| i.died_at.is_none()).count();
     let scav_dead = raid.scavs.len() - scav_alive;
 
@@ -1386,7 +1406,10 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
     for inst in raid.all_instances() {
         let mut label = korean_role_name(&inst.role);
         if inst.category == "pmc" && !inst.pmc_difficulty.is_empty() {
-            label = format!("{label} ({})", inst.pmc_difficulty);
+            let diff_ko = korean_difficulty(&inst.pmc_difficulty);
+            if !diff_ko.is_empty() {
+                label = format!("{label} · {diff_ko}");
+            }
         }
 
         let alive = inst.died_at.is_none();
@@ -1404,6 +1427,7 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
                 time: t.format("%H:%M:%S").to_string(),
                 zone: inst.zone.clone(),
                 killed_by_me: inst.killed_by_me,
+                difficulty: inst.pmc_difficulty.clone(),
             });
         }
 
@@ -1467,6 +1491,7 @@ fn build_snapshot(raid: &RaidState, has_ai_data: bool) -> RaidSnapshotDto {
             special_alive,
             special_dead,
             player_kills: raid.player_kills,
+            pmc_easy_alive, pmc_normal_alive, pmc_hard_alive, pmc_impossible_alive
         },
         markers,
         feed,

@@ -330,6 +330,10 @@ function computePinOffsets(markers: AiMarker[]): Map<string, [number, number]> {
 function buildMarkerIcon(marker: AiMarker, offset: [number, number]): L.DivIcon {
   const [ox, oy] = offset;
   const anchor: [number, number] = [9 - ox, 9 - oy];
+  const diffCls =
+    marker.category === "pmc" && marker.difficulty
+      ? `diff-${marker.difficulty}`
+      : "";
 
   const showTag =
     marker.category === "boss" ||
@@ -340,6 +344,7 @@ function buildMarkerIcon(marker: AiMarker, offset: [number, number]): L.DivIcon 
     const cls = [
       "ai-pin-dead",
       `cat-${marker.category}`,
+      diffCls,
       marker.killedByMe ? "my-kill" : "",
     ]
       .filter(Boolean)
@@ -361,9 +366,12 @@ function buildMarkerIcon(marker: AiMarker, offset: [number, number]): L.DivIcon 
     ? `<span class="ai-pin-tag">${marker.label}</span>`
     : "";
 
+  const innerSymbol =
+    marker.category === "pmc" && marker.difficulty === "impossible" ? "!" : "";
+
   return L.divIcon({
     className: "ai-pin-wrapper",
-    html: `<div class="ai-pin-alive cat-${marker.category}"></div>${labelHtml}`,
+    html: `<div class="ai-pin-alive cat-${marker.category} ${diffCls}">${innerSymbol}</div>${labelHtml}`,
     iconSize: [18, 18],
     iconAnchor: anchor,
   });

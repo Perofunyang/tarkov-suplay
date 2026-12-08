@@ -1,22 +1,26 @@
 import { useState } from "react";
-import { MarkerFilters, RaidSnapshot } from "../types/raid";
+import { MarkerFilters, RaidSnapshot, ToastNotice } from "../types/raid";
 
 interface RaidHudProps {
   snapshot: RaidSnapshot | null;
   clickThrough: boolean;
+  compactMode: boolean;
   filters: MarkerFilters;
   onToggleFilter: (key: keyof MarkerFilters) => void;
   toastEnabled: boolean;
   onToggleToast: () => void;
+  toasts: ToastNotice[];
 }
 
 export function RaidHud({
   snapshot,
   clickThrough,
+  compactMode,
   filters,
   onToggleFilter,
   toastEnabled,
   onToggleToast,
+  toasts,
 }: RaidHudProps) {
   const [showFeed, setShowFeed] = useState(false);
 
@@ -24,13 +28,28 @@ export function RaidHud({
 
   const { bosses, counters, feed } = snapshot;
 
+  const diffParts: { key: string; label: string; count: number }[] = [
+    { key: "imp", label: "임파", count: counters.pmcImpossibleAlive },
+    { key: "hard", label: "하", count: counters.pmcHardAlive },
+    { key: "norm", label: "노", count: counters.pmcNormalAlive },
+    { key: "easy", label: "이", count: counters.pmcEasyAlive },
+  ].filter((d) => d.count > 0);
+
   return (
     <div className="raid-hud" onPointerDown={(e) => e.stopPropagation()}>
       <div className="hud-summary-row">
         <div className="hud-counters">
-          <span className="cnt-pill pmc" title="생존 추정 PMC / 사망 확인 PMC">
-            PMC {counters.pmcAlive}
-            {counters.pmcDead > 0 ? ` (✕${counters.pmcDead})` : ""}
+          <span className="cnt-pill pmc" title="생존 추정 PMC / 난이도별 분포 / 사망">
+            <span>
+              PMC {counters.pmcAlive}
+              {counters.pmcDead > 0 ? ` (✕${counters.pmcDead})` : ""}
+            </span>
+            {diffParts.map((d) => (
+              <span key={d.key} className={`pmc-diff-tag diff-${d.key}`}>
+                {d.label}
+                {d.count}
+              </span>
+            ))}
           </span>
           <span className="cnt-pill scav" title="생존 추정 스캐브 / 사망 확인 스캐브">
             스캐브 {counters.scavAlive}
@@ -63,18 +82,19 @@ export function RaidHud({
             >
               알림
             </button>
-            <button
-              type="button"
-              className={`hud-feed-btn ${showFeed ? "active" : ""}`}
-              onClick={() => setShowFeed((v) => !v)}
-            >
-              피드 {feed.length > 0 ? `(${feed.length})` : ""}
-            </button>
+            {!compactMode && (
+              <button
+                type="button"
+                className={`hud-feed-btn ${showFeed ? "active" : ""}`}
+                onClick={() => setShowFeed((v) => !v)}
+              >
+                피드 {feed.length > 0 ? `(${feed.length})` : ""}
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      {/* 보스 상태 배지 (확정 / 예정·대기 / 스폰 없음 / 확인 대기) */}
       {bosses.length > 0 && (
         <div className="hud-boss-row">
           {bosses.map((b) => {
@@ -112,7 +132,7 @@ export function RaidHud({
         </div>
       )}
 
-      {!clickThrough && (
+      {!clickThrough && !compactMode && (
         <div className="hud-filter-row">
           <span className="filter-label">표시:</span>
           {(
@@ -137,7 +157,24 @@ export function RaidHud({
         </div>
       )}
 
-      {!clickThrough && showFeed && (
+      {/* 간소화 모드일 때는 지도 대신 HUD 바로 아래에 실시간 킬/스폰 알람 표시 */}
+      {compactMode && toasts.length > 0 && (
+        <div className="compact-toast-stack">
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className={`toast-item kind-${t.kind} cat-${t.category} ${
+                t.killedByMe ? "my-kill" : ""
+              }`}
+            >
+              <span className="toast-time">{t.time}</span>
+              <span className="toast-text">{t.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {!clickThrough && !compactMode && showFeed && (
         <div className="hud-feed-list">
           {feed.length === 0 ? (
             <div className="feed-empty">기록된 스폰/사망 이벤트가 없습니다.</div>

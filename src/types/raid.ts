@@ -21,11 +21,12 @@ export interface BossSummary {
 
 export interface AiMarker {
   id: string;
-  category: "boss" | "follower" | "pmc" | "special" | "scav" | "btr" | string;
+  category: "boss" | "follower" | "pmc" | "special" | "sniper" | "scav" | "btr" | string;
   role: string;
   label: string;
+  difficulty: string;
   alive: boolean;
-  pos: [number, number, number]; // [x, y, z]
+  pos: [number, number, number];
   time: string;
   zone: string;
   killedByMe: boolean;
@@ -53,17 +54,22 @@ export interface RaidCounters {
   pmcAlive: number;
   pmcDead: number;
   pmcPlannedWaves: number;
+  pmcEasyAlive: number;
+  pmcNormalAlive: number;
+  pmcHardAlive: number;
+  pmcImpossibleAlive: number;
   scavAlive: number;
   scavDead: number;
+  sniperAlive: number;
+  sniperDead: number;
   specialAlive: number;
   specialDead: number;
   playerKills: number;
-  sniperAlive: number;
-  sniperDead: number;
 }
 
 export interface RaidSnapshot {
   mapId: string;
+  poolMapId: string;
   raidStarted: boolean;
   raidEnded: boolean;
   hasAiData: boolean;
@@ -72,14 +78,13 @@ export interface RaidSnapshot {
   counters: RaidCounters;
   markers: AiMarker[];
   feed: FeedEvent[];
-  poolMapId: string;
 }
 
 export interface MarkerFilters {
   boss: boolean;
   pmc: boolean;
   special: boolean;
+  sniper: boolean;
   scav: boolean;
   dead: boolean;
-  sniper: boolean;
 }

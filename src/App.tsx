@@ -20,6 +20,7 @@ interface RaidMapDetectedPayload {
 
 function App() {
   const [clickThrough, setClickThrough] = useState(false);
+  const [compactMode, setCompactMode] = useState(false);
   const [maps, setMaps] = useState<MapConfig[]>([]);
   const [selectedMapId, setSelectedMapId] = useState<string>("customs");
   const [mapSourceMode, setMapSourceMode] = useState<string>("수동 선택");
@@ -45,6 +46,7 @@ function App() {
   const initializedFeedRef = useRef(false);
   const toastEnabledRef = useRef(toastEnabled);
   toastEnabledRef.current = toastEnabled;
+  const compactContainerRef = useRef<HTMLDivElement>(null);
 
   const refreshLoggingStatus = () => {
     invoke<LoggingStatus>("get_logging_status")
@@ -81,6 +83,11 @@ function App() {
   useEffect(() => {
     const unlistenClick = listen<boolean>("overlay-click-through", (e) => {
       setClickThrough(e.payload);
+      if (e.payload) setShowSettings(false);
+    });
+
+    const unlistenCompact = listen<boolean>("overlay-compact-mode", (e) => {
+      setCompactMode(e.payload);
       if (e.payload) setShowSettings(false);
     });
 
@@ -145,10 +152,23 @@ function App() {
 
     return () => {
       unlistenClick.then((fn) => fn());
+      unlistenCompact.then((fn) => fn());
       unlistenRaidMap.then((fn) => fn());
       unlistenSnapshot.then((fn) => fn());
     };
   }, [maps]);
+
+  // 간소화 모드일 때 내용 높이에 맞춰 창 높이를 자동으로 딱 맞게 조절
+  useEffect(() => {
+    if (!compactMode) return;
+    const raf = requestAnimationFrame(() => {
+      const el = compactContainerRef.current;
+      if (!el) return;
+      const h = Math.ceil(el.getBoundingClientRect().height) + 4;
+      invoke("set_compact_height", { height: h }).catch(console.error);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [compactMode, raidSnapshot, toasts, clickThrough]);
 
   useEffect(() => {
     if (!currentMap) return;
@@ -199,85 +219,133 @@ function App() {
     await invoke("rescan_logs").catch(console.error);
   };
 
+  const handleToggleCompact = async () => {
+    await invoke<boolean>("toggle_compact_mode").catch(console.error);
+  };
+
+  const handleOpenSettings = async () => {
+    if (compactMode) {
+      await handleToggleCompact();
+    }
+    setShowSettings(true);
+  };
+
   return (
-    <div className={`overlay-container ${clickThrough ? "play-mode" : "edit-mode"}`}>
+    <div
+      ref={compactContainerRef}
+      className={`overlay-container ${clickThrough ? "play-mode" : "edit-mode"} ${
+        compactMode ? "compact-mode" : ""
+      }`}
+    >
       <div className="drag-bar" data-tauri-drag-region>
         <span>TARKOV SUPLAY — {currentMap?.nameKo ?? selectedMapId}</span>
-        <span>{clickThrough ? "플레이 모드 (Alt+O)" : "편집 모드 (Alt+O)"}</span>
+        <span>
+          {compactMode ? "간소 (Alt+M)" : ""}
+          {compactMode ? " · " : ""}
+          {clickThrough ? "플레이 (Alt+O)" : "편집 (Alt+O)"}
+        </span>
       </div>
 
       {!clickThrough && (
         <div className="toolbar">
-          <select
-            className="map-select"
-            value={selectedMapId}
-            onChange={(e) => {
-              setSelectedMapId(e.target.value);
-              setMapSourceMode("수동 선택");
-            }}
-          >
-            {maps.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.nameKo}
-              </option>
-            ))}
-          </select>
+          {!compactMode && (
+            <select
+              className="map-select"
+              value={selectedMapId}
+              onChange={(e) => {
+                setSelectedMapId(e.target.value);
+                setMapSourceMode("수동 선택");
+              }}
+            >
+              {maps.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.nameKo}
+                </option>
+              ))}
+            </select>
+          )}
 
           <button
-            className={`tool-btn ${
-              loggingStatus && !loggingStatus.traceReady ? "warn" : ""
-            }`}
-            onClick={() => setShowSettings(true)}
-            title="타르코프 설치 폴더 및 상세 AI 로그(Logging.config) 설정"
+            className={`tool-btn ${compactMode ? "primary" : ""}`}
+            onClick={handleToggleCompact}
+            title="지도 접고 숫자/킬알람만 보기 (단축키: Alt+M)"
           >
-            {loggingStatus?.traceReady ? "설정 (Trace ON)" : "설정 / Trace 켜기"}
+            {compactMode ? "지도 펴기 (Alt+M)" : "간소화"}
           </button>
 
-          <button
-            className="tool-btn"
-            onClick={handleRescan}
-            title="최신 세션 로그를 처음부터 다시 스캔합니다"
-          >
-            재스캔
-          </button>
+          {!compactMode && (
+            <>
+              <button
+                className={`tool-btn ${
+                  loggingStatus && !loggingStatus.traceReady ? "warn" : ""
+                }`}
+                onClick={handleOpenSettings}
+                title="타르코프 설치 폴더 및 상세 AI 로그(Logging.config) 설정"
+              >
+                {loggingStatus?.traceReady ? "설정 (Trace ON)" : "설정 / Trace 켜기"}
+              </button>
+
+              <button
+                className="tool-btn"
+                onClick={handleRescan}
+                title="최신 세션 로그를 처음부터 다시 스캔합니다"
+              >
+                재스캔
+              </button>
+            </>
+          )}
         </div>
       )}
 
-      <div className="status-bar">
-        <span className={raidSnapshot?.hasAiData ? "badge-auto" : ""}>
-          {raidSnapshot ? raidSnapshot.diagnostic : `상태: ${mapSourceMode}`}
-          {raidSnapshot?.poolMapId &&
-            raidSnapshot.poolMapId !== raidSnapshot.mapId &&
-            ` · 변칙 스폰(${raidSnapshot.poolMapId})`}
-        </span>
-        <span>
-          {loggingStatus?.logsDir
-            ? loggingStatus.traceReady
-              ? "aiData Trace ON"
-              : "aiData 미설정"
-            : "경로 미지정"}
-        </span>
-      </div>
+      {!compactMode && (
+        <div className="status-bar">
+          <span className={raidSnapshot?.hasAiData ? "badge-auto" : ""}>
+            {raidSnapshot ? raidSnapshot.diagnostic : `상태: ${mapSourceMode}`}
+            {raidSnapshot?.poolMapId &&
+              raidSnapshot.poolMapId !== raidSnapshot.mapId &&
+              ` · 변칙 스폰(${raidSnapshot.poolMapId})`}
+          </span>
+          <span>
+            {loggingStatus?.logsDir
+              ? loggingStatus.traceReady
+                ? "aiData Trace ON"
+                : "aiData 미설정"
+              : "경로 미지정"}
+          </span>
+        </div>
+      )}
 
       <RaidHud
         snapshot={raidSnapshot}
         clickThrough={clickThrough}
+        compactMode={compactMode}
         filters={filters}
         onToggleFilter={handleToggleFilter}
         toastEnabled={toastEnabled}
         onToggleToast={() => setToastEnabled((v) => !v)}
-      />
-
-      <MapViewer
-        mapConfig={currentMap}
-        svgContent={svgContent}
-        loading={loading}
-        error={error}
-        clickThrough={clickThrough}
-        markers={visibleMarkers}
-        filters={filters}
         toasts={toasts}
       />
+
+      {/* 간소화 모드일 때도 MapViewer를 언마운트하지 않고 숨겨두어, 다시 펼칠 때 층/배율이 그대로 유지됨 */}
+      <div
+        style={{
+          display: compactMode ? "none" : "flex",
+          flex: 1,
+          minHeight: 0,
+          flexDirection: "column",
+        }}
+      >
+        <MapViewer
+          mapConfig={currentMap}
+          svgContent={svgContent}
+          loading={loading}
+          error={error}
+          clickThrough={clickThrough}
+          markers={visibleMarkers}
+          filters={filters}
+          toasts={compactMode ? [] : toasts}
+        />
+      </div>
 
       {showSettings && !clickThrough && (
         <SettingsModal

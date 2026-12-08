@@ -810,3 +810,85 @@ body,
     transform: translateX(0);
   }
 }
+
+/* ===== Compact Mode & PMC Difficulty Tags ===== */
+.overlay-container.compact-mode {
+  height: auto !important;
+}
+
+.compact-toast-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.cnt-pill.pmc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pmc-diff-tag {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(15, 23, 42, 0.7);
+}
+
+.pmc-diff-tag.diff-imp {
+  background: rgba(220, 38, 38, 0.55);
+  color: #fef08a;
+  border: 1px solid rgba(248, 113, 113, 0.85);
+}
+
+.pmc-diff-tag.diff-hard {
+  background: rgba(168, 85, 247, 0.35);
+  color: #f3e8ff;
+}
+
+.pmc-diff-tag.diff-norm {
+  color: #cbd5e1;
+}
+
+.pmc-diff-tag.diff-easy {
+  color: #94a3b8;
+}
+
+.ai-pin-alive.cat-pmc {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 900;
+  color: #fff;
+}
+
+.ai-pin-alive.cat-pmc.diff-easy {
+  width: 8px;
+  height: 8px;
+  background: #c084fc;
+  opacity: 0.85;
+}
+
+.ai-pin-alive.cat-pmc.diff-hard {
+  width: 11px;
+  height: 11px;
+  background: #9333ea;
+  border: 1.5px solid #fdba74;
+}
+
+.ai-pin-alive.cat-pmc.diff-impossible {
+  width: 13px;
+  height: 13px;
+  background: #7e22ce;
+  border: 2px solid #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.95);
+  color: #fef08a;
+}
+
+.ai-pin-dead.cat-pmc.diff-impossible {
+  border-color: #ef4444;
+  color: #e879f9;
+}
