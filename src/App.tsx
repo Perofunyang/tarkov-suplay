@@ -29,7 +29,6 @@ function App() {
     toasts,
     refreshLoggingStatus,
     rescanLogs,
-    selectBtrSpawnSide,
     toggleFilter,
     toggleToast,
   } = useRaidTracker({ onMapDetected: applyDetectedMap });
@@ -128,7 +127,7 @@ function App() {
         </div>
       )}
 
-      {!compactMode && (
+      {!compactMode && (!clickThrough || shortcutWarnings.length > 0) && (
         <div className="status-bar">
           {shortcutWarnings.length > 0 ? (
             <span className="warn-text">
@@ -142,13 +141,15 @@ function App() {
                 ` · 변칙 스폰(${raidSnapshot.poolMapId})`}
             </span>
           )}
-          <span>
-            {loggingStatus?.logsDir
-              ? loggingStatus.traceReady
-                ? "aiData Trace ON"
-                : "aiData 미설정"
-              : "경로 미지정"}
-          </span>
+          {!clickThrough && (
+            <span>
+              {loggingStatus?.logsDir
+                ? loggingStatus.traceReady
+                  ? "aiData Trace ON"
+                  : "aiData 미설정"
+                : "경로 미지정"}
+            </span>
+          )}
         </div>
       )}
 
@@ -161,7 +162,6 @@ function App() {
         toastEnabled={toastEnabled}
         onToggleToast={toggleToast}
         toasts={toasts}
-        onSelectBtrSide={selectBtrSpawnSide}
       />
 
       <div

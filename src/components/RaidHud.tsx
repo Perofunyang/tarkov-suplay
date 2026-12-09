@@ -10,7 +10,6 @@ interface RaidHudProps {
   toastEnabled: boolean;
   onToggleToast: () => void;
   toasts: ToastNotice[];
-  onSelectBtrSide: (raidKey: string, side: "west" | "east") => void;
 }
 
 export function RaidHud({
@@ -22,7 +21,6 @@ export function RaidHud({
   toastEnabled,
   onToggleToast,
   toasts,
-  onSelectBtrSide,
 }: RaidHudProps) {
   const [showFeed, setShowFeed] = useState(false);
 
@@ -36,6 +34,15 @@ export function RaidHud({
     { key: "norm", label: "노", count: counters.pmcNormalAlive },
     { key: "easy", label: "이", count: counters.pmcEasyAlive },
   ].filter((d) => d.count > 0);
+
+  const visibleBosses = clickThrough
+    ? bosses.filter(
+        (b) =>
+          b.status === "Confirmed" ||
+          b.status === "Planned" ||
+          b.guardAlive > 0
+      )
+    : bosses;
 
   return (
     <div className="raid-hud" onPointerDown={(e) => e.stopPropagation()}>
@@ -116,63 +123,56 @@ export function RaidHud({
       </div>
 
       {btr && (
-        <div className={`btr-bar phase-${btr.phase}`} title={btr.detail}>
+        <div className={`btr-bar phase-${btr.phase}`}>
           <span className="btr-badge">BTR</span>
           <span className="btr-text">{btr.summary}</span>
-          {!clickThrough &&
-            snapshot.mapId === "woods" &&
-            (btr.phase === "ready" ||
-              btr.phase === "moving" ||
-              btr.phase === "stopped") && (
-              <button
-                type="button"
-                className="btr-side-btn"
-                onClick={() =>
-                  onSelectBtrSide(
-                    snapshot.raidKey,
-                    btr.spawnSide === "east" ? "west" : "east"
-                  )
-                }
-                title="우드 BTR 시작 방향(서쪽 검문소 / 동쪽 구 제재소) 전환"
-              >
-                {btr.spawnSide === "east" ? "동쪽 시작" : "서쪽 시작"}
-              </button>
-            )}
-          {btr.detail && <span className="btr-detail">{btr.detail}</span>}
         </div>
       )}
 
-      {bosses.length > 0 && (
+      {visibleBosses.length > 0 && (
         <div className="hud-boss-row">
-          {bosses.map((b) => {
-            const allDead =
-              b.status === "Confirmed" && b.aliveCount === 0 && b.deadCount > 0;
+          {visibleBosses.map((b) => {
+            const bossDead =
+              b.status === "Confirmed" &&
+              b.aliveCount === 0 &&
+              b.deadCount > 0;
+            const hasLivingGuards = b.guardAlive > 0;
 
             let cls = "unknown";
             let stateLabel = "대기";
 
-            if (allDead) {
+            if (bossDead && !hasLivingGuards) {
               cls = "dead";
-              stateLabel = "사망 ✕";
+              stateLabel = b.guardDead > 0 ? "전멸 ✕" : "사망 ✕";
+            } else if (bossDead && hasLivingGuards) {
+              cls = "guards-alive";
+              stateLabel = `보스 사망 · 가드 ${b.guardAlive}`;
             } else if (b.status === "Confirmed") {
               cls = "confirmed";
-              stateLabel = `확정${b.aliveCount > 1 ? ` ×${b.aliveCount}` : ""}`;
+              const guardPart = hasLivingGuards
+                ? ` · 가드 ${b.guardAlive}`
+                : b.guardDead > 0
+                  ? " · 가드 전멸"
+                  : "";
+              stateLabel = `확정${b.aliveCount > 1 ? ` ×${b.aliveCount}` : ""}${guardPart}`;
             } else if (b.status === "Planned") {
               cls = "planned";
-              stateLabel = `예정${b.spawnChance != null ? ` ${b.spawnChance}%` : ""}`;
+              const guardPart = hasLivingGuards ? ` · 가드 ${b.guardAlive}` : "";
+              stateLabel = `예정${b.spawnChance != null ? ` ${b.spawnChance}%` : ""}${guardPart}`;
             } else if (b.status === "NotPlanned") {
               cls = "not-planned";
               stateLabel = `없음${b.spawnChance != null ? ` ${b.spawnChance}%` : ""}`;
+            } else if (hasLivingGuards) {
+              stateLabel = `대기 · 가드 ${b.guardAlive}`;
             }
 
             return (
               <span
                 key={b.role}
                 className={`boss-chip ${cls}`}
-                title={b.zone ? `구역: ${b.zone}` : b.role}
+                title={b.zone ? `구역: ${b.zone}` : undefined}
               >
                 {b.nameKo} · {stateLabel}
-                {b.zone ? ` (${b.zone})` : ""}
               </span>
             );
           })}

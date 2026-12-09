@@ -17,6 +17,8 @@ export interface BossSummary {
   zone: string;
   aliveCount: number;
   deadCount: number;
+  guardAlive: number;
+  guardDead: number;
 }
 
 export interface FactionCounter {
@@ -41,7 +43,6 @@ export interface BtrStatus {
   currentStop: string | null;
   nextStop: string | null;
   progress: number;
-  spawnSide: string;
 }
 
 export interface AiMarker {

@@ -196,6 +196,40 @@ pub fn default_bosses_for_map(map_id: &str) -> &'static [&'static str] {
     }
 }
 
+pub fn follower_parent_boss(role: &str) -> Option<&'static str> {
+    let r = role.to_ascii_lowercase();
+    if r == "followerbully" {
+        Some("bossBully")
+    } else if r == "followerbullyblackdiv" {
+        Some("bossBullyBlackDiv")
+    } else if r == "followerwedgelab" {
+        Some("bossWedgeLab")
+    } else if r == "followerkojaniy" {
+        Some("bossKojaniy")
+    } else if r.starts_with("followergluhar") {
+        Some("bossGluhar")
+    } else if r == "followersanitar" {
+        Some("bossSanitar")
+    } else if r == "followerzryachiy" {
+        Some("bossZryachiy")
+    } else if r.starts_with("followerboar") || r == "bossboarsniper" {
+        Some("bossBoar")
+    } else if r.starts_with("followerkolontay") {
+        Some("bossKolontay")
+    } else if r == "followertagilla" {
+        Some("bossTagilla")
+    } else if r == "followerscourgeeventlab" {
+        Some("bossScourgeEventLab")
+    } else if matches!(
+        r.as_str(),
+        "sectantwarrior" | "sectantoni" | "sectantpredvestnik" | "sectantprizrak"
+    ) {
+        Some("sectantPriest")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,6 +246,7 @@ mod tests {
         assert!(is_special_ai("vsrf"));
         assert!(is_pmc("pmcUSEC"));
         assert!(!is_pmc("pmcBot"));
+        assert_eq!(follower_parent_boss("followerKojaniy"), Some("bossKojaniy"));
     }
 
     #[test]

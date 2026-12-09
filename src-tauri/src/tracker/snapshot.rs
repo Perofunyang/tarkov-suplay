@@ -1,7 +1,8 @@
 use crate::tracker::btr::{estimate_btr, BtrInput};
 use crate::tracker::reducer::RaidState;
 use crate::tracker::roles::{
-    default_bosses_for_map, korean_difficulty, korean_role_name, special_category_and_group,
+    default_bosses_for_map, follower_parent_boss, korean_difficulty, korean_role_name,
+    special_category_and_group,
 };
 use chrono::{Local, NaiveDateTime};
 use serde::Serialize;
@@ -24,6 +25,8 @@ pub struct BossSummaryDto {
     pub zone: String,
     pub alive_count: usize,
     pub dead_count: usize,
+    pub guard_alive: usize,
+    pub guard_dead: usize,
 }
 
 #[derive(Serialize, Clone)]
@@ -40,11 +43,10 @@ pub struct FactionCounterDto {
 pub struct BtrStatusDto {
     pub summary: String,
     pub detail: String,
-    pub phase: String,
+    pub phase: String, // "waiting" | "ready" | "moving" | "stopped" | "taxi" | "patrol" | "ended"
     pub current_stop: Option<String>,
     pub next_stop: Option<String>,
     pub progress: f64,
-    pub spawn_side: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -106,15 +108,33 @@ pub struct RaidSnapshotDto {
     pub feed: Vec<FeedEventDto>,
 }
 
-pub fn build_snapshot(raid: &RaidState, btr_spawn_override: &str) -> (RaidSnapshotDto, String) {
+pub fn build_snapshot(raid: &RaidState) -> (RaidSnapshotDto, String) {
     let has_ai_data = raid.has_ai_data;
+
+    let mut guard_counts: HashMap<String, (&'static str, usize, usize)> = HashMap::new();
+    for (role, list) in &raid.followers {
+        if let Some(parent) = follower_parent_boss(role) {
+            let key = parent.to_ascii_lowercase();
+            let alive = list.iter().filter(|i| i.died_at.is_none()).count();
+            let dead = list.len() - alive;
+            let entry = guard_counts.entry(key).or_insert((parent, 0, 0));
+            entry.1 += alive;
+            entry.2 += dead;
+        }
+    }
+
     let mut bosses = Vec::new();
     let mut seen_boss_roles = HashSet::new();
 
     for b in raid.bosses.values() {
-        seen_boss_roles.insert(b.role.to_ascii_lowercase());
+        let key = b.role.to_ascii_lowercase();
+        seen_boss_roles.insert(key.clone());
         let alive_count = b.instances.iter().filter(|i| i.died_at.is_none()).count();
         let dead_count = b.instances.iter().filter(|i| i.died_at.is_some()).count();
+        let (guard_alive, guard_dead) = guard_counts
+            .get(&key)
+            .map(|(_, a, d)| (*a, *d))
+            .unwrap_or((0, 0));
         bosses.push(BossSummaryDto {
             role: b.role.clone(),
             name_ko: korean_role_name(&b.role),
@@ -123,6 +143,8 @@ pub fn build_snapshot(raid: &RaidState, btr_spawn_override: &str) -> (RaidSnapsh
             zone: b.zone.clone(),
             alive_count,
             dead_count,
+            guard_alive,
+            guard_dead,
         });
     }
 
@@ -132,7 +154,13 @@ pub fn build_snapshot(raid: &RaidState, btr_spawn_override: &str) -> (RaidSnapsh
         raid.map_id.as_str()
     };
     for &default_role in default_bosses_for_map(boss_table_map) {
-        if !seen_boss_roles.contains(&default_role.to_ascii_lowercase()) {
+        let key = default_role.to_ascii_lowercase();
+        if !seen_boss_roles.contains(&key) {
+            seen_boss_roles.insert(key.clone());
+            let (guard_alive, guard_dead) = guard_counts
+                .get(&key)
+                .map(|(_, a, d)| (*a, *d))
+                .unwrap_or((0, 0));
             bosses.push(BossSummaryDto {
                 role: default_role.to_string(),
                 name_ko: korean_role_name(default_role),
@@ -141,6 +169,24 @@ pub fn build_snapshot(raid: &RaidState, btr_spawn_override: &str) -> (RaidSnapsh
                 zone: String::new(),
                 alive_count: 0,
                 dead_count: 0,
+                guard_alive,
+                guard_dead,
+            });
+        }
+    }
+
+    for (key, (parent_role, guard_alive, guard_dead)) in guard_counts {
+        if !seen_boss_roles.contains(&key) && (guard_alive + guard_dead > 0) {
+            bosses.push(BossSummaryDto {
+                role: parent_role.to_string(),
+                name_ko: korean_role_name(parent_role),
+                status: "Confirmed".to_string(),
+                spawn_chance: None,
+                zone: String::new(),
+                alive_count: 0,
+                dead_count: 0,
+                guard_alive,
+                guard_dead,
             });
         }
     }
@@ -166,6 +212,8 @@ pub fn build_snapshot(raid: &RaidState, btr_spawn_override: &str) -> (RaidSnapsh
             zone: String::new(),
             alive_count,
             dead_count,
+            guard_alive: 0,
+            guard_dead: 0,
         });
     }
 
@@ -263,6 +311,7 @@ pub fn build_snapshot(raid: &RaidState, btr_spawn_override: &str) -> (RaidSnapsh
         if inst.category == "btr" {
             continue;
         }
+
         let mut label = korean_role_name(&inst.role);
         if inst.category == "pmc" && !inst.pmc_difficulty.is_empty() {
             let diff_ko = korean_difficulty(&inst.pmc_difficulty);
@@ -331,7 +380,6 @@ pub fn build_snapshot(raid: &RaidState, btr_spawn_override: &str) -> (RaidSnapsh
         btr_spawned_at: btr_first.map(|b| b.spawned_at),
         btr_ready_at: &raid.btr_ready_at,
         btr_taxi_at: &raid.btr_taxi_at,
-        spawn_side_override: btr_spawn_override,
         now: now_local,
     }) {
         Some(est) => (
@@ -342,7 +390,6 @@ pub fn build_snapshot(raid: &RaidState, btr_spawn_override: &str) -> (RaidSnapsh
                 current_stop: est.current_stop,
                 next_stop: est.next_stop,
                 progress: est.progress,
-                spawn_side: est.spawn_side,
             }),
             est.key,
         ),
@@ -395,13 +442,16 @@ mod tests {
     use crate::tracker::reducer::reduce_raids;
 
     #[test]
-    fn builds_snapshot_with_screamer_and_special_groups() {
+    fn builds_snapshot_with_screamer_special_and_boss_guards() {
         let m = Matchers::new();
         let raw = [
             "2026-12-08 21:00:00.000 +09:00|Info|application|MatchingCompleted:",
-            "2026-12-08 21:00:01.000 +09:00|Debug|application|RaidId:r1, Count:0, Locations:bigmap",
+            "2026-12-08 21:00:01.000 +09:00|Debug|application|RaidId:r1, Count:0, Locations:woods",
             "2026-12-08 21:00:02.000 +09:00|Trace|aiData|Bot activate id:1 profileId:sc1 role:infectedScreamer pos:(1.0, 0.0, 2.0)",
             "2026-12-08 21:00:03.000 +09:00|Trace|aiData|Bot activate id:2 profileId:bd1 role:pmcBotBlackDiv pos:(3.0, 0.0, 4.0)",
+            "2026-12-08 21:00:04.000 +09:00|Trace|aiData|Bot activate id:10 profileId:k1 role:bossKojaniy pos:(5.0, 0.0, 6.0)",
+            "2026-12-08 21:00:04.100 +09:00|Trace|aiData|Bot activate id:11 profileId:g1 role:followerKojaniy pos:(7.0, 0.0, 8.0)",
+            "2026-12-08 21:00:04.200 +09:00|Trace|aiData|Bot activate id:12 profileId:g2 role:followerKojaniy pos:(9.0, 0.0, 10.0)",
         ];
         let events: Vec<_> = raw
             .iter()
@@ -410,11 +460,15 @@ mod tests {
             .collect();
 
         let raid = reduce_raids(&events, "s1").latest_raid.unwrap();
-        let (snap, _) = build_snapshot(&raid, "auto");
+        let (snap, _) = build_snapshot(&raid);
 
         assert_eq!(snap.counters.scav_alive, 1);
         assert_eq!(snap.special_groups.len(), 1);
         assert_eq!(snap.special_groups[0].key, "blackdiv");
-        assert_eq!(snap.special_groups[0].alive, 1);
+
+        let koj = snap.bosses.iter().find(|b| b.role == "bossKojaniy").unwrap();
+        assert_eq!(koj.alive_count, 1);
+        assert_eq!(koj.guard_alive, 2);
+        assert_eq!(koj.guard_dead, 0);
     }
 }

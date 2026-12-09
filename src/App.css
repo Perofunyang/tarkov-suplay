@@ -400,9 +400,11 @@ body,
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 7px;
-  border-radius: 5px;
+  padding: 2px 7px;
+  border-radius: 4px;
   font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
   background: rgba(30, 58, 138, 0.35);
   border: 1px solid rgba(96, 165, 250, 0.55);
   color: #dbeafe;
@@ -426,27 +428,13 @@ body,
   border-radius: 3px;
   background: #2563eb;
   color: #fff;
+  flex-shrink: 0;
 }
 
 .btr-text {
   font-weight: 600;
-}
-
-.btr-side-btn {
-  font-size: 9px;
-  font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: rgba(37, 99, 235, 0.35);
-  color: #dbeafe;
-  border: 1px solid rgba(96, 165, 250, 0.7);
-  cursor: pointer;
-}
-
-.btr-detail {
-  margin-left: auto;
-  font-size: 9.5px;
-  color: #93c5fd;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .btr-stop-dot {
@@ -474,6 +462,12 @@ body,
   background: rgba(220, 38, 38, 0.28);
   border: 1px solid rgba(248, 113, 113, 0.85);
   color: #fecaca;
+}
+
+.boss-chip.guards-alive {
+  background: rgba(234, 88, 12, 0.28);
+  border: 1px solid rgba(251, 146, 60, 0.9);
+  color: #fed7aa;
 }
 
 .boss-chip.planned {

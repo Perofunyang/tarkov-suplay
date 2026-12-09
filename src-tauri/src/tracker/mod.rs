@@ -10,18 +10,13 @@ use crate::tracker::reducer::{reduce_raids, RaidState};
 use crate::tracker::snapshot::{build_snapshot, RaidMapDetectedPayload, RaidSnapshotDto};
 use crate::tracker::tailer::{LogTailer, ReaderSession};
 use std::path::PathBuf;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
-};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
 pub struct RaidTrackerState {
     pub latest_snapshot: Arc<Mutex<Option<RaidSnapshotDto>>>,
     pub rescan_requested: Arc<Mutex<bool>>,
-    pub btr_spawn_override: Arc<Mutex<(String, String)>>,
-    pub btr_dirty: Arc<AtomicBool>,
 }
 
 pub fn spawn_raid_tracker(
@@ -29,8 +24,6 @@ pub fn spawn_raid_tracker(
     config_state: Arc<Mutex<AppConfig>>,
     tracker_state: Arc<Mutex<Option<RaidSnapshotDto>>>,
     rescan_flag: Arc<Mutex<bool>>,
-    btr_override_state: Arc<Mutex<(String, String)>>,
-    btr_dirty: Arc<AtomicBool>,
 ) {
     std::thread::spawn(move || {
         let tailer = LogTailer::new();
@@ -115,11 +108,10 @@ pub fn spawn_raid_tracker(
             let effective_rescan = pending_force_rescan;
             pending_force_rescan = false;
 
-            let btr_forced = btr_dirty.swap(false, Ordering::Relaxed);
             let btr_timer_due =
                 !last_btr_key.is_empty() && last_btr_tick.elapsed() >= Duration::from_secs(2);
 
-            if effective_changed || !first_poll_done || btr_timer_due || btr_forced {
+            if effective_changed || !first_poll_done || btr_timer_due {
                 if effective_changed || !first_poll_done {
                     let reduced = reduce_raids(&reader.events, &reader.session_dir);
                     cached_latest_raid = reduced.latest_raid;
@@ -129,20 +121,8 @@ pub fn spawn_raid_tracker(
                 }
 
                 if let Some(latest_raid) = cached_latest_raid.as_ref() {
-                    let override_side = btr_override_state
-                        .lock()
-                        .ok()
-                        .and_then(|g| {
-                            if g.0 == latest_raid.key {
-                                Some(g.1.clone())
-                            } else {
-                                None
-                            }
-                        })
-                        .unwrap_or_else(|| "auto".to_string());
-
-                    let (snapshot, btr_key) = build_snapshot(latest_raid, &override_side);
-                    let btr_changed = btr_key != last_btr_key || btr_forced;
+                    let (snapshot, btr_key) = build_snapshot(latest_raid);
+                    let btr_changed = btr_key != last_btr_key;
                     if btr_timer_due {
                         last_btr_tick = Instant::now();
                     }
@@ -192,16 +172,4 @@ pub fn rescan_logs(state: State<RaidTrackerState>) {
     if let Ok(mut f) = state.rescan_requested.lock() {
         *f = true;
     }
-}
-
-#[tauri::command]
-pub fn set_btr_spawn_side(state: State<RaidTrackerState>, raid_key: String, side: String) {
-    let normalized = match side.as_str() {
-        "west" | "east" => side,
-        _ => "auto".to_string(),
-    };
-    if let Ok(mut g) = state.btr_spawn_override.lock() {
-        *g = (raid_key, normalized);
-    }
-    state.btr_dirty.store(true, Ordering::Relaxed);
 }

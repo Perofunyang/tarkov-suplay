@@ -74,6 +74,8 @@ export function MapViewer({
   const aiLayerRef = useRef<L.LayerGroup | null>(null);
   const btrLayerRef = useRef<L.LayerGroup | null>(null);
   const boundsRef = useRef<L.LatLngBounds | null>(null);
+  const needsFitRef = useRef<boolean>(false);
+  const lastViewportSizeRef = useRef<{ w: number; h: number } | null>(null);
   const lastClusterSigRef = useRef<string>("");
   const [mapVersion, setMapVersion] = useState(0);
   const [tileStatusError, setTileStatusError] = useState<string | null>(null);
@@ -129,6 +131,8 @@ export function MapViewer({
 
     setTileStatusError(null);
     lastClusterSigRef.current = "";
+    needsFitRef.current = false;
+    lastViewportSizeRef.current = null;
 
     const crs = createTarkovCRS(cfg);
     const bounds = toLatLngBounds(cfg.bounds);
@@ -138,10 +142,10 @@ export function MapViewer({
       crs,
       attributionControl: false,
       zoomControl: false,
-      minZoom: -2,
+      minZoom: -4,
       maxZoom: Math.max(cfg.maxZoom + 2, 7),
-      zoomSnap: 0.25,
-      zoomDelta: 0.5,
+      zoomSnap: 0,
+      zoomDelta: 0.35,
       wheelPxPerZoomLevel: 90,
       maxBounds: bounds.pad(0.8),
       fadeAnimation: false,
@@ -179,18 +183,57 @@ export function MapViewer({
       setSoloSvgFloor(false);
     }
 
-    map.fitBounds(bounds, { animate: false });
+    if (host.clientWidth > 0 && host.clientHeight > 0) {
+      map.fitBounds(bounds, { animate: false });
+      needsFitRef.current = false;
+      lastViewportSizeRef.current = {
+        w: host.clientWidth,
+        h: host.clientHeight,
+      };
+    } else {
+      needsFitRef.current = true;
+      lastViewportSizeRef.current = null;
+    }
     setMapVersion((v) => v + 1);
 
     const ro = new ResizeObserver(() => {
-      if (host.clientWidth === 0 || host.clientHeight === 0) return;
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      if (w === 0 || h === 0) return;
+
       map.invalidateSize({ animate: false });
+
+      if (needsFitRef.current && boundsRef.current) {
+        map.fitBounds(boundsRef.current, { animate: false });
+        needsFitRef.current = false;
+        lastViewportSizeRef.current = { w, h };
+        return;
+      }
+
+      const prev = lastViewportSizeRef.current;
+      if (prev && prev.h > 0 && Math.abs(h - prev.h) >= 4) {
+        const ratio =
+          prev.w > 0 && Math.abs(w - prev.w) >= 4
+            ? Math.min(w / prev.w, h / prev.h)
+            : h / prev.h;
+        const deltaZoom = Math.log2(ratio);
+        if (Number.isFinite(deltaZoom) && Math.abs(deltaZoom) > 0.005) {
+          const targetZoom = Math.max(
+            -4,
+            Math.min(map.getMaxZoom(), map.getZoom() + deltaZoom)
+          );
+          map.setView(map.getCenter(), targetZoom, { animate: false });
+        }
+      }
+      lastViewportSizeRef.current = { w, h };
     });
     ro.observe(host);
 
     return () => {
       ro.disconnect();
       lastClusterSigRef.current = "";
+      needsFitRef.current = false;
+      lastViewportSizeRef.current = null;
       btrLayerRef.current = null;
       aiLayerRef.current = null;
       tileLayerRef.current = null;

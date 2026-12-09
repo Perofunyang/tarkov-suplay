@@ -94,21 +94,15 @@ pub fn run() {
 
             let snapshot_arc = Arc::new(Mutex::new(None));
             let rescan_arc = Arc::new(Mutex::new(false));
-            let btr_override_arc = Arc::new(Mutex::new((String::new(), "auto".to_string())));
-            let btr_dirty_arc = Arc::new(AtomicBool::new(false));
             app.manage(tracker::RaidTrackerState {
                 latest_snapshot: snapshot_arc.clone(),
                 rescan_requested: rescan_arc.clone(),
-                btr_spawn_override: btr_override_arc.clone(),
-                btr_dirty: btr_dirty_arc.clone(),
             });
             tracker::spawn_raid_tracker(
                 app.handle().clone(),
                 config_arc,
                 snapshot_arc,
                 rescan_arc,
-                btr_override_arc,
-                btr_dirty_arc,
             );
 
             app.manage(CompactWindowState {
@@ -180,6 +174,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             maps::get_map_configs,
             maps::get_map_svg,
+            maps::get_btr_stops,
             config::discover_game_paths,
             config::set_game_or_logs_dir,
             logging_patcher::get_logging_status,
@@ -191,8 +186,6 @@ pub fn run() {
             toggle_compact_mode,
             set_compact_height,
             get_shortcut_warnings,
-            maps::get_btr_stops,
-            tracker::set_btr_spawn_side,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
