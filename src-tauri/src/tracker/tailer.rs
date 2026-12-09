@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::fs::OpenOptionsExt;
@@ -14,12 +14,14 @@ pub struct FileCursor {
     pub offset: u64,
     pub line_num: u64,
     pub created: SystemTime,
-    pub last_ts: Option<NaiveDateTime>,
+    pub last_ts_raw: Option<[u8; 23]>,
     pub tail: Vec<u8>,
 }
 
 pub struct ReaderSession {
     pub session_dir: String,
+    cached_session_path: Option<PathBuf>,
+    last_session_scan: Option<Instant>,
     pub cursors: HashMap<String, FileCursor>,
     pub events: Vec<LogEvent>,
     pub seen_keys: HashSet<String>,
@@ -35,6 +37,8 @@ impl ReaderSession {
     pub fn new() -> Self {
         Self {
             session_dir: String::new(),
+            cached_session_path: None,
+            last_session_scan: None,
             cursors: HashMap::new(),
             events: Vec::new(),
             seen_keys: HashSet::new(),
@@ -42,6 +46,8 @@ impl ReaderSession {
     }
 
     pub fn reset(&mut self) {
+        self.cached_session_path = None;
+        self.last_session_scan = None;
         self.cursors.clear();
         self.events.clear();
         self.seen_keys.clear();
@@ -90,7 +96,20 @@ impl LogTailer {
     }
 
     pub fn poll_session(&self, base_logs: &Path, reader: &mut ReaderSession) -> PollReadResult {
-        let Some(session_path) = find_latest_session_dir(base_logs, &self.session_re) else {
+        let need_scan = reader.cached_session_path.as_ref().is_none_or(|p| !p.is_dir())
+            || reader
+                .last_session_scan
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(5));
+
+        if need_scan {
+            reader.last_session_scan = Some(Instant::now());
+            let found = find_latest_session_dir(base_logs, &self.session_re);
+            if found != reader.cached_session_path {
+                reader.cached_session_path = found;
+            }
+        }
+
+        let Some(session_path) = reader.cached_session_path.clone() else {
             return PollReadResult {
                 changed: false,
                 caught_up: true,
@@ -102,6 +121,8 @@ impl LogTailer {
         let session_str = session_path.to_string_lossy().to_string();
         if session_str != reader.session_dir {
             reader.reset();
+            reader.cached_session_path = Some(session_path.clone());
+            reader.last_session_scan = Some(Instant::now());
             reader.session_dir = session_str.clone();
             session_switched = true;
         }
@@ -150,6 +171,8 @@ impl LogTailer {
 
         if need_replay {
             reader.reset();
+            reader.cached_session_path = Some(session_path);
+            reader.last_session_scan = Some(Instant::now());
             reader.session_dir = session_str;
             session_switched = true;
         }
@@ -173,7 +196,7 @@ impl LogTailer {
                     offset: 0,
                     line_num: 0,
                     created,
-                    last_ts: None,
+                    last_ts_raw: None,
                     tail: Vec::new(),
                 });
 
@@ -229,15 +252,31 @@ impl LogTailer {
             for raw_line in text.split('\n') {
                 cursor.line_num += 1;
                 let line = raw_line.trim_end_matches('\r');
-                if let Some(ts) = parse_line_timestamp(line) {
-                    cursor.last_ts = Some(ts);
+                let bytes = line.as_bytes();
+                if bytes.len() >= 23
+                    && bytes[4] == b'-'
+                    && bytes[10] == b' '
+                    && let Ok(arr) = bytes[..23].try_into()
+                {
+                    cursor.last_ts_raw = Some(arr);
                 }
+
+                let btr_fallback = if line.contains("BtrReadyToDepartureEvent") {
+                    cursor
+                        .last_ts_raw
+                        .as_ref()
+                        .and_then(|b| std::str::from_utf8(b).ok())
+                        .and_then(parse_line_timestamp)
+                } else {
+                    None
+                };
+
                 if let Some(ev) = self.matchers.parse_line(
                     line,
                     &file_key,
                     cursor.line_num,
                     time_only,
-                    cursor.last_ts,
+                    btr_fallback,
                 ) {
                     let affects_snapshot = !matches!(ev.kind, EventKind::Hit);
                     if reader.seen_keys.insert(ev.key.clone()) {

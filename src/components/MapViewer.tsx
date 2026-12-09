@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { MapConfig } from "../types/map";
-import { AiMarker, MarkerFilters, ToastNotice } from "../types/raid";
+import { BtrStop, MapConfig } from "../types/map";
+import { AiMarker, BtrStatus, MarkerFilters, ToastNotice } from "../types/raid";
 import {
   createTarkovCRS,
   gamePosToLatLng,
@@ -20,6 +20,7 @@ import {
   buildClusterSignature,
   buildClusterTooltip,
   clusterMarkers,
+  escapeHtml,
   shouldShowMarker,
 } from "../utils/markerIcons";
 
@@ -30,8 +31,29 @@ interface MapViewerProps {
   error: string | null;
   clickThrough: boolean;
   markers: AiMarker[];
+  btr: BtrStatus | null;
+  btrStops: BtrStop[];
   filters: MarkerFilters;
   toasts: ToastNotice[];
+}
+
+function normalizeWoodsStopKey(name: string): string {
+  const s = name.toLowerCase();
+  if (s.includes("checkpoint")) return "checkpoint";
+  if ((s.includes("old") && s.includes("sawmill")) || s.includes("abandoned")) {
+    return "oldSawmill";
+  }
+  if (s.includes("sawmill") || s.includes("lumber")) return "sawmill";
+  if (s.includes("junction") || s.includes("crossroad")) return "junction";
+  if (s.includes("bunker")) return "scavBunker";
+  if (s.includes("sunken") || s.includes("village")) return "sunkenVillage";
+  if (s.includes("depot") || s.includes("train")) return "trainDepot";
+  if (s.includes("emercom")) return "emercomBase";
+  return s;
+}
+
+function findStopByKey(key: string, btrStops: BtrStop[]): BtrStop | null {
+  return btrStops.find((s) => normalizeWoodsStopKey(s.name) === key) ?? null;
 }
 
 export function MapViewer({
@@ -41,6 +63,8 @@ export function MapViewer({
   error,
   clickThrough,
   markers,
+  btr,
+  btrStops,
   filters,
   toasts,
 }: MapViewerProps) {
@@ -48,6 +72,7 @@ export function MapViewer({
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const aiLayerRef = useRef<L.LayerGroup | null>(null);
+  const btrLayerRef = useRef<L.LayerGroup | null>(null);
   const boundsRef = useRef<L.LatLngBounds | null>(null);
   const lastClusterSigRef = useRef<string>("");
   const [mapVersion, setMapVersion] = useState(0);
@@ -124,6 +149,7 @@ export function MapViewer({
 
     mapRef.current = map;
     aiLayerRef.current = L.layerGroup().addTo(map);
+    btrLayerRef.current = L.layerGroup().addTo(map);
 
     if (cfg.svgPath && svg) {
       const parser = new DOMParser();
@@ -165,6 +191,7 @@ export function MapViewer({
     return () => {
       ro.disconnect();
       lastClusterSigRef.current = "";
+      btrLayerRef.current = null;
       aiLayerRef.current = null;
       tileLayerRef.current = null;
       mapRef.current = null;
@@ -258,6 +285,56 @@ export function MapViewer({
         .addTo(group);
     }
   }, [mapVersion, floorFilteredMarkers, clickThrough]);
+
+  useEffect(() => {
+    const group = btrLayerRef.current;
+    if (!group) return;
+    group.clearLayers();
+
+    if (!filters.special || !btr || !btr.currentStop || btrStops.length === 0) {
+      return;
+    }
+
+    const fromStop = findStopByKey(btr.currentStop, btrStops);
+    if (!fromStop) return;
+    const toStop = btr.nextStop ? findStopByKey(btr.nextStop, btrStops) : null;
+
+    const p = Math.max(0, Math.min(1, btr.progress || 0));
+    const pos: [number, number, number] =
+      toStop && btr.phase === "moving"
+        ? [
+            fromStop.pos[0] + (toStop.pos[0] - fromStop.pos[0]) * p,
+            fromStop.pos[1] + (toStop.pos[1] - fromStop.pos[1]) * p,
+            fromStop.pos[2] + (toStop.pos[2] - fromStop.pos[2]) * p,
+          ]
+        : fromStop.pos;
+
+    for (const stop of btrStops) {
+      L.marker(gamePosToLatLng(stop.pos), {
+        icon: L.divIcon({
+          className: "btr-stop-dot",
+          iconSize: [6, 6],
+          iconAnchor: [3, 3],
+        }),
+        interactive: false,
+      }).addTo(group);
+    }
+
+    const icon = L.divIcon({
+      className: "ai-pin-wrapper",
+      html: `<div class="ai-pin-alive cat-btr"></div><span class="ai-pin-tag">BTR (추정)</span>`,
+      iconSize: [18, 18],
+      iconAnchor: [9, 9],
+    });
+
+    const tip = `<b>BTR (추정 위치)</b><br/>${escapeHtml(btr.summary)}${
+      btr.detail ? `<br/>${escapeHtml(btr.detail)}` : ""
+    }`;
+
+    L.marker(gamePosToLatLng(pos), { icon, interactive: !clickThrough })
+      .bindTooltip(tip, { direction: "top", offset: [0, -8] })
+      .addTo(group);
+  }, [mapVersion, btr, btrStops, filters.special, clickThrough]);
 
   useEffect(() => {
     if (!isSvgMode || svgFloors.length === 0) return;

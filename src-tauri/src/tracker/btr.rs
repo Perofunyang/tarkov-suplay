@@ -1,12 +1,98 @@
 use chrono::NaiveDateTime;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BtrEstimate {
     pub summary: String,
     pub detail: String,
     pub phase: String,
+    pub current_stop: Option<String>,
+    pub next_stop: Option<String>,
+    pub progress: f64,
+    pub spawn_side: String,
     pub key: String,
 }
+
+pub struct BtrInput<'a> {
+    pub map_id: &'a str,
+    pub ended: bool,
+    pub raid_started_at: Option<NaiveDateTime>,
+    pub btr_spawned_at: Option<NaiveDateTime>,
+    pub btr_ready_at: &'a [NaiveDateTime],
+    pub btr_taxi_at: &'a [NaiveDateTime],
+    pub spawn_side_override: &'a str,
+    pub now: NaiveDateTime,
+}
+
+#[derive(Clone, Copy)]
+struct RouteLeg {
+    from: &'static str,
+    to: &'static str,
+    drive_secs: i64,
+}
+
+#[derive(Clone, Copy)]
+struct WoodsRoute {
+    side: &'static str,
+    legs: &'static [RouteLeg],
+}
+
+const STOP_DURATION_SECS: i64 = 120;
+const READY_BEFORE_DEPART_SECS: i64 = 10;
+
+const R1_WEST_LEGS: &[RouteLeg] = &[
+    RouteLeg { from: "checkpoint", to: "sawmill", drive_secs: 47 },
+    RouteLeg { from: "sawmill", to: "scavBunker", drive_secs: 110 },
+    RouteLeg { from: "scavBunker", to: "sunkenVillage", drive_secs: 65 },
+    RouteLeg { from: "sunkenVillage", to: "oldSawmill", drive_secs: 100 },
+    RouteLeg { from: "oldSawmill", to: "trainDepot", drive_secs: 50 },
+    RouteLeg { from: "trainDepot", to: "checkpoint", drive_secs: 110 },
+];
+
+const R2_WEST_LEGS: &[RouteLeg] = &[
+    RouteLeg { from: "checkpoint", to: "sawmill", drive_secs: 47 },
+    RouteLeg { from: "sawmill", to: "junction", drive_secs: 57 },
+    RouteLeg { from: "junction", to: "oldSawmill", drive_secs: 90 },
+    RouteLeg { from: "oldSawmill", to: "trainDepot", drive_secs: 50 },
+    RouteLeg { from: "trainDepot", to: "emercomBase", drive_secs: 100 },
+    RouteLeg { from: "emercomBase", to: "checkpoint", drive_secs: 90 },
+];
+
+const R5_WEST_LEGS: &[RouteLeg] = &[
+    RouteLeg { from: "checkpoint", to: "sawmill", drive_secs: 47 },
+    RouteLeg { from: "sawmill", to: "scavBunker", drive_secs: 110 },
+    RouteLeg { from: "scavBunker", to: "sunkenVillage", drive_secs: 65 },
+    RouteLeg { from: "sunkenVillage", to: "trainDepot", drive_secs: 125 },
+    RouteLeg { from: "trainDepot", to: "oldSawmill", drive_secs: 50 },
+    RouteLeg { from: "oldSawmill", to: "junction", drive_secs: 90 },
+    RouteLeg { from: "junction", to: "emercomBase", drive_secs: 100 },
+    RouteLeg { from: "emercomBase", to: "checkpoint", drive_secs: 90 },
+];
+
+const R3_EAST_LEGS: &[RouteLeg] = &[
+    RouteLeg { from: "oldSawmill", to: "trainDepot", drive_secs: 50 },
+    RouteLeg { from: "trainDepot", to: "sunkenVillage", drive_secs: 125 },
+    RouteLeg { from: "sunkenVillage", to: "scavBunker", drive_secs: 65 },
+    RouteLeg { from: "scavBunker", to: "checkpoint", drive_secs: 105 },
+    RouteLeg { from: "checkpoint", to: "sawmill", drive_secs: 47 },
+    RouteLeg { from: "sawmill", to: "junction", drive_secs: 57 },
+    RouteLeg { from: "junction", to: "oldSawmill", drive_secs: 90 },
+];
+
+const R4_EAST_LEGS: &[RouteLeg] = &[
+    RouteLeg { from: "oldSawmill", to: "junction", drive_secs: 90 },
+    RouteLeg { from: "junction", to: "sawmill", drive_secs: 57 },
+    RouteLeg { from: "sawmill", to: "emercomBase", drive_secs: 75 },
+    RouteLeg { from: "emercomBase", to: "trainDepot", drive_secs: 100 },
+    RouteLeg { from: "trainDepot", to: "oldSawmill", drive_secs: 50 },
+];
+
+const WOODS_ROUTES: &[WoodsRoute] = &[
+    WoodsRoute { side: "west", legs: R1_WEST_LEGS },
+    WoodsRoute { side: "west", legs: R2_WEST_LEGS },
+    WoodsRoute { side: "west", legs: R5_WEST_LEGS },
+    WoodsRoute { side: "east", legs: R3_EAST_LEGS },
+    WoodsRoute { side: "east", legs: R4_EAST_LEGS },
+];
 
 fn woods_stop_ko(id: &str) -> &'static str {
     match id {
@@ -22,46 +108,60 @@ fn woods_stop_ko(id: &str) -> &'static str {
     }
 }
 
-fn woods_leg(
-    from: &str,
-    to: &str,
-    travel_secs: i64,
-    signal: NaiveDateTime,
-    now: NaiveDateTime,
-    key_prefix: &str,
-) -> BtrEstimate {
-    let elapsed = (now - signal).num_seconds().max(0);
-    let ready_secs = 8;
-    let (summary, phase) = if elapsed < ready_secs {
-        (format!("{} 출발 준비", woods_stop_ko(from)), "ready")
-    } else if elapsed < ready_secs + travel_secs {
-        (
-            format!("{} → {} 이동 중 (추정)", woods_stop_ko(from), woods_stop_ko(to)),
-            "moving",
-        )
-    } else {
-        (format!("{} 정차 중 (추정)", woods_stop_ko(to)), "stopped")
-    };
-    let detail = format!("마지막 출발 신호 {}", signal.format("%H:%M:%S"));
-    let key = format!("{key_prefix}|{phase}|{}", signal.format("%H:%M:%S"));
+fn select_woods_route(signals: &[NaiveDateTime], side_override: &str) -> &'static WoodsRoute {
+    let candidates: Vec<&WoodsRoute> = WOODS_ROUTES
+        .iter()
+        .filter(|r| match side_override {
+            "west" => r.side == "west",
+            "east" => r.side == "east",
+            _ => true,
+        })
+        .collect();
 
-    BtrEstimate {
-        summary,
-        detail,
-        phase: phase.to_string(),
-        key,
+    if signals.len() <= 1 {
+        return candidates
+            .iter()
+            .copied()
+            .find(|r| std::ptr::eq(*r, &WOODS_ROUTES[1]))
+            .unwrap_or(candidates[0]);
     }
+
+    let mut best = candidates[0];
+    let mut best_err = i64::MAX;
+
+    for route in candidates {
+        let mut err = 0i64;
+        for (idx, pair) in signals.windows(2).enumerate() {
+            let observed = (pair[1] - pair[0]).num_seconds();
+            let leg = route.legs[idx % route.legs.len()];
+            let expected = READY_BEFORE_DEPART_SECS + leg.drive_secs + STOP_DURATION_SECS;
+            err += (observed - expected).abs();
+        }
+        if err < best_err {
+            best_err = err;
+            best = route;
+        }
+    }
+
+    best
 }
 
-pub fn estimate_btr(
-    map_id: &str,
-    ended: bool,
-    btr_spawned_at: Option<NaiveDateTime>,
-    btr_zone: &str,
-    btr_ready_at: &[NaiveDateTime],
-    btr_taxi_at: &[NaiveDateTime],
-    now: NaiveDateTime,
-) -> Option<BtrEstimate> {
+pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
+    let BtrInput {
+        map_id,
+        ended,
+        raid_started_at,
+        btr_spawned_at,
+        btr_ready_at,
+        btr_taxi_at,
+        spawn_side_override,
+        now,
+    } = input;
+
+    if !matches!(map_id, "woods" | "streets-of-tarkov" | "lighthouse") {
+        return None;
+    }
+
     let has_btr_entity = btr_spawned_at.is_some();
     if !has_btr_entity && btr_ready_at.is_empty() {
         return None;
@@ -72,6 +172,10 @@ pub fn estimate_btr(
             summary: "레이드 종료".to_string(),
             detail: String::new(),
             phase: "ended".to_string(),
+            current_stop: None,
+            next_stop: None,
+            progress: 0.0,
+            spawn_side: "unknown".to_string(),
             key: "ended".to_string(),
         });
     }
@@ -85,116 +189,137 @@ pub fn estimate_btr(
 
     if map_id != "woods" {
         let summary = if signals.is_empty() {
-            "순찰 확인 대기".to_string()
+            "순찰·진입 대기 중".to_string()
         } else {
             format!("순찰 중 · 출발 신호 {}회", signals.len())
         };
         let detail = signals
             .last()
             .map(|t| format!("마지막 출발 신호 {}", t.format("%H:%M:%S")))
-            .unwrap_or_default();
+            .unwrap_or_else(|| "첫 출발 신호 대기 중".to_string());
         let key = format!("patrol|{}", signals.len());
         return Some(BtrEstimate {
             summary,
             detail,
-            phase: "patrol".to_string(),
+            phase: if signals.is_empty() {
+                "waiting".to_string()
+            } else {
+                "patrol".to_string()
+            },
+            current_stop: None,
+            next_stop: None,
+            progress: 0.0,
+            spawn_side: "unknown".to_string(),
             key,
         });
     }
 
     if signals.is_empty() {
-        let secs = btr_spawned_at
-            .map(|a| (now - a).num_seconds().max(0))
-            .unwrap_or(0);
-        let is_checkpoint = matches!(
-            btr_zone.to_ascii_lowercase().as_str(),
-            "zonehouse" | "zoneminihouse" | "zoneroad"
-        );
-        let stop_label = if is_checkpoint { "검문소" } else { "첫 정류장" };
-        let phase = if secs < 260 { "moving" } else { "stopped" };
-        let summary = if secs < 260 {
-            format!("{stop_label} 방면 이동 중 (추정)")
+        let ref_time = raid_started_at.or(btr_spawned_at);
+        let secs = ref_time.map(|a| (now - a).num_seconds().max(0)).unwrap_or(0);
+        let summary = if secs < 240 {
+            "진입 대기 중 (보통 4~7분 내 첫 출발)".to_string()
         } else {
-            format!("{stop_label} 정차 중 (추정)")
+            "첫 정류장 접근/정차 중 (신호 대기)".to_string()
         };
         return Some(BtrEstimate {
             summary,
-            detail: "아직 출발 준비 신호가 없습니다.".to_string(),
-            phase: phase.to_string(),
-            key: format!("init|{is_checkpoint}|{phase}"),
+            detail: "첫 출발 신호 수신 시 지도에 핀을 표시합니다.".to_string(),
+            phase: "waiting".to_string(),
+            current_stop: None,
+            next_stop: None,
+            progress: 0.0,
+            spawn_side: "unknown".to_string(),
+            key: format!("wait|{}", if secs < 240 { 0 } else { 1 }),
         });
     }
 
+    let first_sig = signals[0];
     let latest = *signals.last().unwrap();
-    let taxi_hit = btr_taxi_at
+    let taxi_after_start = btr_taxi_at
         .iter()
         .copied()
-        .filter(|t| (*t - latest).num_seconds().abs() <= 15)
+        .filter(|t| (*t - first_sig).num_seconds() >= -15)
         .max();
 
-    if let Some(taxi_at) = taxi_hit {
+    if let Some(taxi_at) = taxi_after_start {
         return Some(BtrEstimate {
-            summary: "승객 지정 경로 이동 중 (목적지 확인 불가)".to_string(),
+            summary: "택시 이용 감지 · 자유 경로 운행 중".to_string(),
             detail: format!(
-                "택시 이용 {} · 자동 순환 추정 일시 중지",
+                "택시 탑승 {} · 이후 순환 추정 보류",
                 taxi_at.format("%H:%M:%S")
             ),
             phase: "taxi".to_string(),
+            current_stop: None,
+            next_stop: None,
+            progress: 0.0,
+            spawn_side: "unknown".to_string(),
             key: format!("taxi|{}", latest.format("%H:%M:%S")),
         });
     }
 
-    let is_route2 = signals.len() >= 3 && (signals[2] - signals[1]).num_seconds() < 210;
-    if is_route2 {
-        let stops = [
-            "checkpoint",
-            "sawmill",
-            "junction",
-            "oldSawmill",
-            "trainDepot",
-            "emercomBase",
-        ];
-        let travel = [40, 30, 90, 55, 110, 90];
-        let idx = (signals.len() - 1) % stops.len();
-        let next_idx = (idx + 1) % stops.len();
-        return Some(woods_leg(
-            stops[idx],
-            stops[next_idx],
-            travel[idx],
-            latest,
-            now,
-            "r2",
-        ));
-    }
+    let route = select_woods_route(&signals, spawn_side_override);
+    let leg = route.legs[(signals.len() - 1) % route.legs.len()];
+    let elapsed = (now - latest).num_seconds().max(0);
 
-    if signals.len() == 1 {
-        return Some(woods_leg("checkpoint", "sawmill", 40, latest, now, "n1"));
-    }
-    if signals.len() == 2 {
-        return Some(BtrEstimate {
-            summary: "제재소 출발 · 교차로/스캐브 벙커 방면 (추정)".to_string(),
-            detail: format!("마지막 출발 신호 {}", latest.format("%H:%M:%S")),
-            phase: "moving".to_string(),
-            key: format!("n2|{}", latest.format("%H:%M:%S")),
-        });
-    }
-    if signals.len() == 3 {
-        return Some(woods_leg("scavBunker", "sunkenVillage", 65, latest, now, "n3"));
-    }
-    if signals.len() == 4 {
-        return Some(BtrEstimate {
-            summary: "침수 마을 출발 · 구 제재소/기차 차량기지 방면 (추정)".to_string(),
-            detail: format!("마지막 출발 신호 {}", latest.format("%H:%M:%S")),
-            phase: "moving".to_string(),
-            key: format!("n4|{}", latest.format("%H:%M:%S")),
-        });
-    }
+    let (summary, phase, progress, current_stop, next_stop) = if elapsed < READY_BEFORE_DEPART_SECS
+    {
+        (
+            format!("{} 출발 준비", woods_stop_ko(leg.from)),
+            "ready",
+            0.0,
+            Some(leg.from.to_string()),
+            Some(leg.to.to_string()),
+        )
+    } else if elapsed < READY_BEFORE_DEPART_SECS + leg.drive_secs {
+        let p = ((elapsed - READY_BEFORE_DEPART_SECS) as f64 / leg.drive_secs as f64)
+            .clamp(0.05, 0.95);
+        (
+            format!(
+                "{} → {} 이동 중 (추정)",
+                woods_stop_ko(leg.from),
+                woods_stop_ko(leg.to)
+            ),
+            "moving",
+            p,
+            Some(leg.from.to_string()),
+            Some(leg.to.to_string()),
+        )
+    } else {
+        (
+            format!("{} 정차 중 (추정)", woods_stop_ko(leg.to)),
+            "stopped",
+            1.0,
+            Some(leg.to.to_string()),
+            Some(leg.to.to_string()),
+        )
+    };
+
+    let side_hint = if signals.len() == 1 && spawn_side_override == "auto" {
+        " · 동쪽 시작이면 전환"
+    } else {
+        ""
+    };
+    let detail = format!("마지막 출발 신호 {}{side_hint}", latest.format("%H:%M:%S"));
+    let progress_bucket = (progress * 10.0).round() as i32;
+    let key = format!(
+        "{}|{}|{}|{}|{progress_bucket}|{}",
+        route.side,
+        phase,
+        leg.from,
+        leg.to,
+        latest.format("%H:%M:%S")
+    );
 
     Some(BtrEstimate {
-        summary: format!("북부 순환 노선 이동 중 · 신호 {}회 (추정)", signals.len()),
-        detail: format!("마지막 출발 신호 {}", latest.format("%H:%M:%S")),
-        phase: "moving".to_string(),
-        key: format!("nm|{}", signals.len()),
+        summary,
+        detail,
+        phase: phase.to_string(),
+        current_stop,
+        next_stop,
+        progress,
+        spawn_side: route.side.to_string(),
+        key,
     })
 }
 
@@ -211,98 +336,87 @@ mod tests {
     }
 
     #[test]
-    fn returns_none_when_no_btr_present() {
-        assert!(estimate_btr("woods", false, None, "", &[], &[], ts(21, 0, 0)).is_none());
+    fn hides_btr_on_non_btr_maps_and_waits_before_first_signal() {
+        assert!(
+            estimate_btr(BtrInput {
+                map_id: "the-lab",
+                ended: false,
+                raid_started_at: Some(ts(10, 0, 0)),
+                btr_spawned_at: Some(ts(10, 0, 4)),
+                btr_ready_at: &[],
+                btr_taxi_at: &[],
+                spawn_side_override: "auto",
+                now: ts(10, 1, 0),
+            })
+            .is_none()
+        );
+
+        let wait = estimate_btr(BtrInput {
+            map_id: "woods",
+            ended: false,
+            raid_started_at: Some(ts(10, 0, 0)),
+            btr_spawned_at: Some(ts(10, 0, 4)),
+            btr_ready_at: &[],
+            btr_taxi_at: &[],
+            spawn_side_override: "auto",
+            now: ts(10, 0, 30),
+        })
+        .unwrap();
+        assert_eq!(wait.phase, "waiting");
+        assert!(wait.current_stop.is_none());
     }
 
     #[test]
-    fn estimates_woods_leg_phases_and_taxi() {
-        let spawn = ts(21, 0, 0);
-        let sig1 = ts(21, 5, 0);
+    fn matches_observed_woods_r2_west_intervals_and_east_override() {
+        let s1 = ts(10, 6, 13);
+        let s2 = ts(10, 9, 1);
+        let s3 = ts(10, 11, 58);
 
-        let ready = estimate_btr(
-            "woods",
-            false,
-            Some(spawn),
-            "ZoneHouse",
-            &[sig1],
-            &[],
-            sig1 + TimeDelta::seconds(3),
-        )
+        let est = estimate_btr(BtrInput {
+            map_id: "woods",
+            ended: false,
+            raid_started_at: Some(ts(9, 58, 46)),
+            btr_spawned_at: Some(ts(9, 58, 50)),
+            btr_ready_at: &[s1, s2, s3],
+            btr_taxi_at: &[],
+            spawn_side_override: "auto",
+            now: s3 + TimeDelta::seconds(110),
+        })
         .unwrap();
-        assert_eq!(ready.phase, "ready");
-        assert!(ready.summary.contains("검문소"));
+        assert_eq!(est.phase, "stopped");
+        assert_eq!(est.current_stop.as_deref(), Some("oldSawmill"));
 
-        let moving = estimate_btr(
-            "woods",
-            false,
-            Some(spawn),
-            "ZoneHouse",
-            &[sig1],
-            &[],
-            sig1 + TimeDelta::seconds(20),
-        )
+        let east = estimate_btr(BtrInput {
+            map_id: "woods",
+            ended: false,
+            raid_started_at: Some(ts(9, 58, 46)),
+            btr_spawned_at: Some(ts(9, 58, 50)),
+            btr_ready_at: &[s1],
+            btr_taxi_at: &[],
+            spawn_side_override: "east",
+            now: s1 + TimeDelta::seconds(3),
+        })
         .unwrap();
-        assert_eq!(moving.phase, "moving");
-        assert!(moving.summary.contains("제재소"));
-
-        let stopped = estimate_btr(
-            "woods",
-            false,
-            Some(spawn),
-            "ZoneHouse",
-            &[sig1],
-            &[],
-            sig1 + TimeDelta::seconds(60),
-        )
-        .unwrap();
-        assert_eq!(stopped.phase, "stopped");
-        assert!(stopped.summary.contains("제재소"));
-
-        let taxi = estimate_btr(
-            "woods",
-            false,
-            Some(spawn),
-            "ZoneHouse",
-            &[sig1],
-            &[sig1 + TimeDelta::seconds(5)],
-            sig1 + TimeDelta::seconds(20),
-        )
-        .unwrap();
-        assert_eq!(taxi.phase, "taxi");
+        assert_eq!(east.spawn_side, "east");
+        assert_eq!(east.current_stop.as_deref(), Some("oldSawmill"));
     }
 
     #[test]
-    fn detects_woods_route2_and_streets_patrol() {
-        let spawn = ts(21, 0, 0);
-        let s1 = ts(21, 5, 0);
-        let s2 = ts(21, 7, 0);
-        let s3 = ts(21, 9, 30); // s3 - s2 = 150s (< 210s -> route2)
-
-        let r2 = estimate_btr(
-            "woods",
-            false,
-            Some(spawn),
-            "",
-            &[s1, s2, s3],
-            &[],
-            s3 + TimeDelta::seconds(15),
-        )
+    fn stops_route_prediction_after_player_taxi() {
+        let s1 = ts(10, 6, 13);
+        let s4 = ts(10, 15, 30);
+        let est = estimate_btr(BtrInput {
+            map_id: "woods",
+            ended: false,
+            raid_started_at: None,
+            btr_spawned_at: Some(ts(9, 58, 50)),
+            btr_ready_at: &[s1, s4],
+            btr_taxi_at: &[s4],
+            spawn_side_override: "auto",
+            now: s4 + TimeDelta::seconds(20),
+        })
         .unwrap();
-        assert_eq!(r2.phase, "moving");
-        assert!(r2.key.starts_with("r2|"));
-
-        let streets = estimate_btr(
-            "streets-of-tarkov",
-            false,
-            Some(spawn),
-            "",
-            &[s1, s2],
-            &[],
-            s2 + TimeDelta::seconds(10),
-        )
-        .unwrap();
-        assert_eq!(streets.phase, "patrol");
-        assert!(streets.summary.contains("2회"));
+        assert_eq!(est.phase, "taxi");
+        assert!(est.current_stop.is_none());
     }
 }

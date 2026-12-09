@@ -52,6 +52,13 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
     await invoke("rescan_logs").catch(console.error);
   }, []);
 
+  const selectBtrSpawnSide = useCallback(
+    async (raidKey: string, side: "west" | "east" | "auto") => {
+      await invoke("set_btr_spawn_side", { raidKey, side }).catch(console.error);
+    },
+    []
+  );
+
   const toggleFilter = useCallback((key: keyof MarkerFilters) => {
     setFilters((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
@@ -198,6 +205,7 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
     toasts,
     refreshLoggingStatus,
     rescanLogs,
+    selectBtrSpawnSide,
     toggleFilter,
     toggleToast,
   };

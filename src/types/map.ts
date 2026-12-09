@@ -29,3 +29,8 @@ export interface MapConfig {
   heightRange: [number, number] | null;
   layers: MapLayerConfig[];
 }
+
+export interface BtrStop {
+  name: string;
+  pos: [number, number, number];
+}

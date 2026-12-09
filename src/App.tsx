@@ -13,6 +13,7 @@ function App() {
     selectedMapId,
     mapSourceMode,
     currentMap,
+    currentBtrStops,
     svgContent,
     loading,
     error,
@@ -28,6 +29,7 @@ function App() {
     toasts,
     refreshLoggingStatus,
     rescanLogs,
+    selectBtrSpawnSide,
     toggleFilter,
     toggleToast,
   } = useRaidTracker({ onMapDetected: applyDetectedMap });
@@ -159,6 +161,7 @@ function App() {
         toastEnabled={toastEnabled}
         onToggleToast={toggleToast}
         toasts={toasts}
+        onSelectBtrSide={selectBtrSpawnSide}
       />
 
       <div
@@ -175,7 +178,9 @@ function App() {
           loading={loading}
           error={error}
           clickThrough={clickThrough}
-          markers={visibleMarkers}
+          markers={compactMode ? [] : visibleMarkers}
+          btr={compactMode ? null : (raidSnapshot?.btr ?? null)}
+          btrStops={currentBtrStops}
           filters={filters}
           toasts={compactMode ? [] : toasts}
         />

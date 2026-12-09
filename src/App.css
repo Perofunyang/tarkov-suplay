@@ -19,7 +19,6 @@ body,
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .overlay-container.edit-mode {
@@ -30,6 +29,7 @@ body,
 .overlay-container.play-mode {
   background-color: rgba(13, 16, 22, 0.35);
   border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0;
 }
 
 .overlay-container.compact-mode {
@@ -432,10 +432,29 @@ body,
   font-weight: 600;
 }
 
+.btr-side-btn {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(37, 99, 235, 0.35);
+  color: #dbeafe;
+  border: 1px solid rgba(96, 165, 250, 0.7);
+  cursor: pointer;
+}
+
 .btr-detail {
   margin-left: auto;
   font-size: 9.5px;
   color: #93c5fd;
+}
+
+.btr-stop-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(96, 165, 250, 0.65);
+  border: 1px solid #0f172a;
 }
 
 .hud-boss-row {
@@ -581,7 +600,6 @@ body,
   background: rgba(12, 16, 24, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.2);
   color: #e2e8f0;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
   animation: toastSlideIn 0.18s ease-out;
 }
 
@@ -644,7 +662,6 @@ body,
   height: 10px;
   border-radius: 50%;
   border: 1.5px solid #0f172a;
-  box-shadow: 0 0 6px rgba(0, 0, 0, 0.8);
 }
 
 .ai-pin-alive.cat-boss {
@@ -654,7 +671,6 @@ body,
   transform: rotate(45deg);
   background: #ef4444;
   border: 1.5px solid #fef08a;
-  box-shadow: 0 0 10px rgba(239, 68, 68, 0.9);
 }
 
 .ai-pin-alive.cat-follower {
@@ -692,7 +708,6 @@ body,
   height: 13px;
   background: #7e22ce;
   border: 2px solid #ef4444;
-  box-shadow: 0 0 8px rgba(239, 68, 68, 0.95);
   color: #fef08a;
 }
 
@@ -706,7 +721,6 @@ body,
   height: 11px;
   background: #0f172a;
   border: 2px solid #ef4444;
-  box-shadow: 0 0 6px rgba(239, 68, 68, 0.8);
 }
 
 .ai-pin-alive.cat-vsrf {
@@ -833,7 +847,6 @@ body,
 
 .ai-pin-dead.my-kill {
   border: 1.5px solid #fde047;
-  box-shadow: 0 0 6px rgba(250, 204, 21, 0.85);
 }
 
 .pin-count-badge {
@@ -852,7 +865,6 @@ body,
   line-height: 11px;
   text-align: center;
   pointer-events: none;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
 }
 
 /* ===== Settings Modal ===== */

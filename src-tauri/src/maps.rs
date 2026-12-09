@@ -331,3 +331,122 @@ pub async fn get_map_svg(
     let _ = fs::write(&cache_path, &svg_text);
     Ok(svg_text)
 }
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct BtrStopDto {
+    pub name: String,
+    pub pos: [f64; 3],
+}
+
+fn extract_btr_stops_from_value(val: &serde_json::Value) -> HashMap<String, Vec<BtrStopDto>> {
+    let mut out = HashMap::new();
+    let maps_arr = val
+        .get("data")
+        .and_then(|d| d.get("maps"))
+        .and_then(|m| m.as_array())
+        .or_else(|| val.get("maps").and_then(|m| m.as_array()))
+        .or_else(|| val.as_array());
+
+    let Some(items) = maps_arr else {
+        return out;
+    };
+
+    for item in items {
+        let Some(norm) = item.get("normalizedName").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(stops) = item.get("btrStops").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let mut parsed = Vec::new();
+        for s in stops {
+            let name = s
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let x = s.get("x").and_then(|v| v.as_f64());
+            let y = s.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let z = s.get("z").and_then(|v| v.as_f64());
+            if !name.is_empty()
+                && let (Some(xv), Some(zv)) = (x, z)
+            {
+                parsed.push(BtrStopDto {
+                    name,
+                    pos: [xv, y, zv],
+                });
+            }
+        }
+        if !parsed.is_empty() {
+            out.insert(norm.to_string(), parsed);
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub async fn get_btr_stops(app: tauri::AppHandle) -> HashMap<String, Vec<BtrStopDto>> {
+    let Ok(cache_dir) = app.path().app_cache_dir() else {
+        return HashMap::new();
+    };
+    let _ = fs::create_dir_all(&cache_dir);
+    let cache_path = cache_dir.join("btr_stops.json");
+
+    if let Ok(meta) = fs::metadata(&cache_path)
+        && let Ok(modified) = meta.modified()
+        && let Ok(age) = SystemTime::now().duration_since(modified)
+        && age < Duration::from_secs(7 * 24 * 3600)
+        && let Ok(text) = fs::read_to_string(&cache_path)
+        && let Ok(cached) = serde_json::from_str::<HashMap<String, Vec<BtrStopDto>>>(&text)
+        && !cached.is_empty()
+    {
+        return cached;
+    }
+
+    if let Ok(client) = Client::builder().timeout(Duration::from_secs(4)).build() {
+        let body = r#"{"query":"{ maps(lang: en) { normalizedName btrStops { name x y z } } }"}"#;
+        if let Ok(resp) = client
+            .post("https://api.tarkov.dev/graphql")
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .await
+            && resp.status().is_success()
+            && let Ok(text) = resp.text().await
+            && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
+        {
+            let parsed = extract_btr_stops_from_value(&val);
+            if !parsed.is_empty() {
+                if let Ok(json) = serde_json::to_string(&parsed) {
+                    let _ = fs::write(&cache_path, json);
+                }
+                return parsed;
+            }
+        }
+    }
+
+    if let Ok(client) = Client::builder()
+        .http1_only()
+        .timeout(Duration::from_secs(5))
+        .build()
+        && let Ok(resp) = client.get("https://json.tarkov.dev/pve/maps").send().await
+        && resp.status().is_success()
+        && let Ok(text) = resp.text().await
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
+    {
+        let parsed = extract_btr_stops_from_value(&val);
+        if !parsed.is_empty() {
+            if let Ok(json) = serde_json::to_string(&parsed) {
+                let _ = fs::write(&cache_path, json);
+            }
+            return parsed;
+        }
+    }
+
+    fs::read_to_string(&cache_path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}

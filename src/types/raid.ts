@@ -29,7 +29,19 @@ export interface FactionCounter {
 export interface BtrStatus {
   summary: string;
   detail: string;
-  phase: "ready" | "moving" | "stopped" | "taxi" | "patrol" | "ended" | string;
+  phase:
+    | "waiting"
+    | "ready"
+    | "moving"
+    | "stopped"
+    | "taxi"
+    | "patrol"
+    | "ended"
+    | string;
+  currentStop: string | null;
+  nextStop: string | null;
+  progress: number;
+  spawnSide: string;
 }
 
 export interface AiMarker {

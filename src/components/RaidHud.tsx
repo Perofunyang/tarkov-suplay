@@ -10,6 +10,7 @@ interface RaidHudProps {
   toastEnabled: boolean;
   onToggleToast: () => void;
   toasts: ToastNotice[];
+  onSelectBtrSide: (raidKey: string, side: "west" | "east") => void;
 }
 
 export function RaidHud({
@@ -21,6 +22,7 @@ export function RaidHud({
   toastEnabled,
   onToggleToast,
   toasts,
+  onSelectBtrSide,
 }: RaidHudProps) {
   const [showFeed, setShowFeed] = useState(false);
 
@@ -39,8 +41,13 @@ export function RaidHud({
     <div className="raid-hud" onPointerDown={(e) => e.stopPropagation()}>
       <div className="hud-summary-row">
         <div className="hud-counters">
-          {(counters.pmcAlive > 0 || counters.pmcDead > 0 || counters.pmcPlannedWaves > 0) && (
-            <span className="cnt-pill pmc" title="생존 추정 PMC / 난이도별 분포 / 사망">
+          {(counters.pmcAlive > 0 ||
+            counters.pmcDead > 0 ||
+            counters.pmcPlannedWaves > 0) && (
+            <span
+              className="cnt-pill pmc"
+              title="생존 추정 PMC / 난이도별 분포 / 사망"
+            >
               <span>
                 PMC {counters.pmcAlive}
                 {counters.pmcDead > 0 ? ` (✕${counters.pmcDead})` : ""}
@@ -54,7 +61,10 @@ export function RaidHud({
             </span>
           )}
 
-          <span className="cnt-pill scav" title="생존 추정 스캐브 / 사망 확인 스캐브">
+          <span
+            className="cnt-pill scav"
+            title="생존 추정 스캐브 / 사망 확인 스캐브"
+          >
             스캐브 {counters.scavAlive}
             {counters.scavDead > 0 ? ` (✕${counters.scavDead})` : ""}
           </span>
@@ -66,7 +76,6 @@ export function RaidHud({
             </span>
           )}
 
-          {/* 스폰된 특수 진영(블랙 디비전, 러시아군, 로그, 레이더, 민간인) 동적 표시 */}
           {specialGroups.map((g) => (
             <span
               key={g.key}
@@ -78,7 +87,7 @@ export function RaidHud({
             </span>
           ))}
 
-          <span className="cnt-pill kills" title="내 킬 수">
+          <span className="cnt-pill kills" title="내 킬">
             내 킬 {counters.playerKills}
           </span>
         </div>
@@ -106,11 +115,29 @@ export function RaidHud({
         )}
       </div>
 
-      {/* BTR 실시간 위치 / 이동 상태 바 */}
       {btr && (
         <div className={`btr-bar phase-${btr.phase}`} title={btr.detail}>
           <span className="btr-badge">BTR</span>
           <span className="btr-text">{btr.summary}</span>
+          {!clickThrough &&
+            snapshot.mapId === "woods" &&
+            (btr.phase === "ready" ||
+              btr.phase === "moving" ||
+              btr.phase === "stopped") && (
+              <button
+                type="button"
+                className="btr-side-btn"
+                onClick={() =>
+                  onSelectBtrSide(
+                    snapshot.raidKey,
+                    btr.spawnSide === "east" ? "west" : "east"
+                  )
+                }
+                title="우드 BTR 시작 방향(서쪽 검문소 / 동쪽 구 제재소) 전환"
+              >
+                {btr.spawnSide === "east" ? "동쪽 시작" : "서쪽 시작"}
+              </button>
+            )}
           {btr.detail && <span className="btr-detail">{btr.detail}</span>}
         </div>
       )}
@@ -162,7 +189,7 @@ export function RaidHud({
               ["special", "특수AI"],
               ["sniper", "저격"],
               ["scav", "스캐브"],
-              ["dead", "사망✕"],
+              ["dead", "사망핀"],
             ] as [keyof MarkerFilters, string][]
           ).map(([k, label]) => (
             <button
@@ -177,7 +204,6 @@ export function RaidHud({
         </div>
       )}
 
-      {/* 간소화 모드일 때 조금 더 크고 선명한 알람 표시 */}
       {compactMode && toasts.length > 0 && (
         <div className="compact-toast-stack">
           {toasts.map((t) => (

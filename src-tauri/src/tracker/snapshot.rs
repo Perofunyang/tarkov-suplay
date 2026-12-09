@@ -1,4 +1,4 @@
-use crate::tracker::btr::estimate_btr;
+use crate::tracker::btr::{estimate_btr, BtrInput};
 use crate::tracker::reducer::RaidState;
 use crate::tracker::roles::{
     default_bosses_for_map, korean_difficulty, korean_role_name, special_category_and_group,
@@ -40,7 +40,11 @@ pub struct FactionCounterDto {
 pub struct BtrStatusDto {
     pub summary: String,
     pub detail: String,
-    pub phase: String, // "ready" | "moving" | "stopped" | "taxi" | "patrol" | "ended"
+    pub phase: String,
+    pub current_stop: Option<String>,
+    pub next_stop: Option<String>,
+    pub progress: f64,
+    pub spawn_side: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -102,7 +106,7 @@ pub struct RaidSnapshotDto {
     pub feed: Vec<FeedEventDto>,
 }
 
-pub fn build_snapshot(raid: &RaidState) -> (RaidSnapshotDto, String) {
+pub fn build_snapshot(raid: &RaidState, btr_spawn_override: &str) -> (RaidSnapshotDto, String) {
     let has_ai_data = raid.has_ai_data;
     let mut bosses = Vec::new();
     let mut seen_boss_roles = HashSet::new();
@@ -256,6 +260,9 @@ pub fn build_snapshot(raid: &RaidState) -> (RaidSnapshotDto, String) {
     }
 
     for inst in raid.all_instances() {
+        if inst.category == "btr" {
+            continue;
+        }
         let mut label = korean_role_name(&inst.role);
         if inst.category == "pmc" && !inst.pmc_difficulty.is_empty() {
             let diff_ko = korean_difficulty(&inst.pmc_difficulty);
@@ -317,20 +324,25 @@ pub fn build_snapshot(raid: &RaidState) -> (RaidSnapshotDto, String) {
 
     let now_local = Local::now().naive_local();
     let btr_first = raid.btr.first();
-    let (btr, btr_key) = match estimate_btr(
-        raid.map_id.as_str(),
-        raid.ended,
-        btr_first.map(|b| b.spawned_at),
-        btr_first.map(|b| b.zone.as_str()).unwrap_or(""),
-        &raid.btr_ready_at,
-        &raid.btr_taxi_at,
-        now_local,
-    ) {
+    let (btr, btr_key) = match estimate_btr(BtrInput {
+        map_id: raid.map_id.as_str(),
+        ended: raid.ended,
+        raid_started_at: raid.started_at,
+        btr_spawned_at: btr_first.map(|b| b.spawned_at),
+        btr_ready_at: &raid.btr_ready_at,
+        btr_taxi_at: &raid.btr_taxi_at,
+        spawn_side_override: btr_spawn_override,
+        now: now_local,
+    }) {
         Some(est) => (
             Some(BtrStatusDto {
                 summary: est.summary,
                 detail: est.detail,
                 phase: est.phase,
+                current_stop: est.current_stop,
+                next_stop: est.next_stop,
+                progress: est.progress,
+                spawn_side: est.spawn_side,
             }),
             est.key,
         ),
@@ -398,7 +410,7 @@ mod tests {
             .collect();
 
         let raid = reduce_raids(&events, "s1").latest_raid.unwrap();
-        let (snap, _) = build_snapshot(&raid);
+        let (snap, _) = build_snapshot(&raid, "auto");
 
         assert_eq!(snap.counters.scav_alive, 1);
         assert_eq!(snap.special_groups.len(), 1);

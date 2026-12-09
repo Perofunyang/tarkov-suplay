@@ -124,8 +124,41 @@ impl Matchers {
         time_only: bool,
         inherited_time: Option<NaiveDateTime>,
     ) -> Option<LogEvent> {
+        if !has_candidate_keyword(line, time_only) {
+            return None;
+        }
+
         let btr_ready = line.contains("Audio.Vehicles.BTR.BtrSoundController:OnReadyToDeparture(BtrReadyToDepartureEvent)");
         let btr_taxi = line.contains("Service PlayerTaxi has already been purchased!");
+
+        fn has_candidate_keyword(line: &str, time_only: bool) -> bool {
+        if line.contains("Audio.Vehicles.BTR.BtrSoundController:OnReadyToDeparture(BtrReadyToDepartureEvent)")
+            || line.contains("Service PlayerTaxi has already been purchased!")
+            || line.contains("GameDateTime:")
+            || line.contains("GameTimer utcNow:")
+        {
+            return true;
+        }
+        if time_only {
+            return false;
+        }
+        line.contains("MatchingCompleted:")
+            || line.contains("Locations:")
+            || line.contains("scene preset path:")
+            || line.contains("TRACE-NetworkGameCreate")
+            || line.contains("GameStarted:")
+            || line.contains("client/match/local/end")
+            || line.contains("Profile for bot typeA taken")
+            || line.contains("Activate bots:")
+            || line.contains("Init Boss wave:")
+            || line.contains("Bot activate")
+            || line.contains("AIDATA create")
+            || line.contains("bot get hit from enemy.")
+            || line.contains("bot dispose:")
+            || line.contains("BotDied pos:(")
+            || line.contains("Group set boss.")
+            || line.contains("Add enemy")
+        }   
 
         let time = match parse_line_timestamp(line) {
             Some(t) => t,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { MapConfig } from "../types/map";
+import { BtrStop, MapConfig } from "../types/map";
 
 function resolveMapId(rawMapId: string, list: MapConfig[]): string {
   const target = list.find(
@@ -11,6 +11,7 @@ function resolveMapId(rawMapId: string, list: MapConfig[]): string {
 
 export function useMapCatalog() {
   const [maps, setMaps] = useState<MapConfig[]>([]);
+  const [btrStopsByMap, setBtrStopsByMap] = useState<Record<string, BtrStop[]>>({});
   const [selectedMapId, setSelectedMapId] = useState<string>("customs");
   const [mapSourceMode, setMapSourceMode] = useState<string>("수동 선택");
   const [svgContent, setSvgContent] = useState<string>("");
@@ -60,6 +61,12 @@ export function useMapCatalog() {
         if (!cancelled) setLoading(false);
       });
 
+    invoke<Record<string, BtrStop[]>>("get_btr_stops")
+      .then((stops) => {
+        if (!cancelled && stops) setBtrStopsByMap(stops);
+      })
+      .catch(console.error);
+
     return () => {
       cancelled = true;
     };
@@ -69,6 +76,15 @@ export function useMapCatalog() {
     () => maps.find((m) => m.id === selectedMapId) ?? null,
     [maps, selectedMapId]
   );
+
+  const currentBtrStops = useMemo(() => {
+    if (!currentMap) return [];
+    if (btrStopsByMap[currentMap.id]) return btrStopsByMap[currentMap.id];
+    for (const alias of currentMap.aliases) {
+      if (btrStopsByMap[alias]) return btrStopsByMap[alias];
+    }
+    return [];
+  }, [btrStopsByMap, currentMap]);
 
   useEffect(() => {
     if (!currentMap) return;
@@ -108,6 +124,7 @@ export function useMapCatalog() {
     selectedMapId,
     mapSourceMode,
     currentMap,
+    currentBtrStops,
     svgContent,
     loading,
     error,

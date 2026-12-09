@@ -10,6 +10,7 @@ export function useOverlayWindow(
   const [compactMode, setCompactMode] = useState(false);
   const [shortcutWarnings, setShortcutWarnings] = useState<string[]>([]);
   const compactContainerRef = useRef<HTMLDivElement>(null);
+  const lastCompactHeightRef = useRef<number>(0);
 
   const toggleCompact = useCallback(async () => {
     await invoke<boolean>("toggle_compact_mode").catch(console.error);
@@ -58,11 +59,16 @@ export function useOverlayWindow(
   }, []);
 
   useEffect(() => {
-    if (!compactMode) return;
+    if (!compactMode) {
+      lastCompactHeightRef.current = 0;
+      return;
+    }
     const raf = requestAnimationFrame(() => {
       const el = compactContainerRef.current;
       if (!el) return;
       const h = Math.ceil(el.getBoundingClientRect().height) + 4;
+      if (Math.abs(h - lastCompactHeightRef.current) < 1) return;
+      lastCompactHeightRef.current = h;
       invoke("set_compact_height", { height: h }).catch(console.error);
     });
     return () => cancelAnimationFrame(raf);

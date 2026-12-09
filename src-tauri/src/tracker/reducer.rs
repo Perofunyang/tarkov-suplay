@@ -61,6 +61,7 @@ pub struct RaidState {
     pub btr: Vec<AiInstance>,
     pub btr_ready_at: Vec<NaiveDateTime>,
     pub btr_taxi_at: Vec<NaiveDateTime>,
+    pub started_at: Option<NaiveDateTime>,
 }
 
 impl RaidState {
@@ -93,6 +94,7 @@ impl RaidState {
             btr: Vec::new(),
             btr_ready_at: Vec::new(),
             btr_taxi_at: Vec::new(),
+            started_at: None,
         }
     }
 
@@ -673,7 +675,12 @@ pub fn reduce_raids(events: &[LogEvent], session_dir: &str) -> ReduceOutput {
                     cur.has_ai_data = true;
                 }
             }
-            EventKind::Match | EventKind::Start => {}
+            EventKind::Start => {
+                if !cur.ended && cur.started_at.is_none() {
+                    cur.started_at = Some(ev.time);
+                }
+            }
+            EventKind::Match => {}
         }
     }
 
