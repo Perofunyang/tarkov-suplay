@@ -37,23 +37,44 @@ interface MapViewerProps {
   toasts: ToastNotice[];
 }
 
-function normalizeWoodsStopKey(name: string): string {
+function normalizeBtrStopKey(name: string): string {
   const s = name.toLowerCase();
-  if (s.includes("checkpoint")) return "checkpoint";
+  // Woods
   if ((s.includes("old") && s.includes("sawmill")) || s.includes("abandoned")) {
     return "oldSawmill";
   }
   if (s.includes("sawmill") || s.includes("lumber")) return "sawmill";
-  if (s.includes("junction") || s.includes("crossroad")) return "junction";
+  if (s.includes("scav") && s.includes("bunker")) return "scavBunker";
   if (s.includes("bunker")) return "scavBunker";
-  if (s.includes("sunken") || s.includes("village")) return "sunkenVillage";
+  if (s.includes("sunken")) return "sunkenVillage";
   if (s.includes("depot") || s.includes("train")) return "trainDepot";
   if (s.includes("emercom")) return "emercomBase";
+  if (s.includes("junction")) return "junction";
+  // Lighthouse
+  if (s.includes("northern") && s.includes("checkpoint")) {
+    return "northernCheckpoint";
+  }
+  if (s.includes("un") && s.includes("checkpoint")) return "unCheckpoint";
+  if (s.includes("building 1") || s.includes("wtp 1") || s.includes("wtp1")) {
+    return "wtpBuilding1";
+  }
+  if (s.includes("building 2") || s.includes("wtp 2") || s.includes("wtp2")) {
+    return "wtpBuilding2";
+  }
+  if (s.includes("construction")) return "construction";
+  if (s.includes("road to lighthouse")) return "roadToLighthouse";
+  if (s.includes("southern road")) return "southernRoad";
+  if (s.includes("village") && s.includes("crossroad")) {
+    return "villageCrossroads";
+  }
+  // Shared fallback
+  if (s.includes("checkpoint")) return "checkpoint";
+  if (s.includes("village")) return "sunkenVillage";
   return s;
 }
 
 function findStopByKey(key: string, btrStops: BtrStop[]): BtrStop | null {
-  return btrStops.find((s) => normalizeWoodsStopKey(s.name) === key) ?? null;
+  return btrStops.find((s) => normalizeBtrStopKey(s.name) === key) ?? null;
 }
 
 export function MapViewer({

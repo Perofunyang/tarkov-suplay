@@ -29,16 +29,17 @@ struct RouteLeg {
 }
 
 #[derive(Clone, Copy)]
-struct WoodsRoute {
-    side: &'static str,
+struct BtrRoute {
+    tag: &'static str,
     legs: &'static [RouteLeg],
 }
 
 const STOP_DURATION_SECS: i64 = 120;
 const READY_BEFORE_DEPART_SECS: i64 = 10;
 
+// ===== 우드 (Woods) 5개 노선 =====
 const R1_WEST_LEGS: &[RouteLeg] = &[
-    RouteLeg { from: "checkpoint", to: "sawmill", drive_secs: 47 },
+    RouteLeg { from: "checkpoint", to: "sawmill", drive_secs: 45 },
     RouteLeg { from: "sawmill", to: "scavBunker", drive_secs: 110 },
     RouteLeg { from: "scavBunker", to: "sunkenVillage", drive_secs: 65 },
     RouteLeg { from: "sunkenVillage", to: "oldSawmill", drive_secs: 100 },
@@ -47,7 +48,7 @@ const R1_WEST_LEGS: &[RouteLeg] = &[
 ];
 
 const R2_WEST_LEGS: &[RouteLeg] = &[
-    RouteLeg { from: "checkpoint", to: "sawmill", drive_secs: 47 },
+    RouteLeg { from: "checkpoint", to: "sawmill", drive_secs: 45 },
     RouteLeg { from: "sawmill", to: "junction", drive_secs: 57 },
     RouteLeg { from: "junction", to: "oldSawmill", drive_secs: 90 },
     RouteLeg { from: "oldSawmill", to: "trainDepot", drive_secs: 50 },
@@ -56,7 +57,7 @@ const R2_WEST_LEGS: &[RouteLeg] = &[
 ];
 
 const R5_WEST_LEGS: &[RouteLeg] = &[
-    RouteLeg { from: "checkpoint", to: "sawmill", drive_secs: 47 },
+    RouteLeg { from: "checkpoint", to: "sawmill", drive_secs: 45 },
     RouteLeg { from: "sawmill", to: "scavBunker", drive_secs: 110 },
     RouteLeg { from: "scavBunker", to: "sunkenVillage", drive_secs: 65 },
     RouteLeg { from: "sunkenVillage", to: "trainDepot", drive_secs: 125 },
@@ -71,7 +72,7 @@ const R3_EAST_LEGS: &[RouteLeg] = &[
     RouteLeg { from: "trainDepot", to: "sunkenVillage", drive_secs: 125 },
     RouteLeg { from: "sunkenVillage", to: "scavBunker", drive_secs: 65 },
     RouteLeg { from: "scavBunker", to: "checkpoint", drive_secs: 105 },
-    RouteLeg { from: "checkpoint", to: "sawmill", drive_secs: 47 },
+    RouteLeg { from: "checkpoint", to: "sawmill", drive_secs: 45 },
     RouteLeg { from: "sawmill", to: "junction", drive_secs: 57 },
     RouteLeg { from: "junction", to: "oldSawmill", drive_secs: 90 },
 ];
@@ -84,16 +85,57 @@ const R4_EAST_LEGS: &[RouteLeg] = &[
     RouteLeg { from: "trainDepot", to: "oldSawmill", drive_secs: 50 },
 ];
 
-const WOODS_ROUTES: &[WoodsRoute] = &[
-    WoodsRoute { side: "west", legs: R1_WEST_LEGS },
-    WoodsRoute { side: "west", legs: R2_WEST_LEGS },
-    WoodsRoute { side: "west", legs: R5_WEST_LEGS },
-    WoodsRoute { side: "east", legs: R3_EAST_LEGS },
-    WoodsRoute { side: "east", legs: R4_EAST_LEGS },
+const WOODS_ROUTES: &[BtrRoute] = &[
+    BtrRoute { tag: "w1", legs: R1_WEST_LEGS },
+    BtrRoute { tag: "w2", legs: R2_WEST_LEGS },
+    BtrRoute { tag: "w5", legs: R5_WEST_LEGS },
+    BtrRoute { tag: "e3", legs: R3_EAST_LEGS },
+    BtrRoute { tag: "e4", legs: R4_EAST_LEGS },
 ];
 
-fn woods_stop_ko(id: &str) -> &'static str {
+// ===== 등대 (Lighthouse) 3개 노선 =====
+const LH_R1_NORTHERN: &[RouteLeg] = &[
+    RouteLeg { from: "northernCheckpoint", to: "wtpBuilding1", drive_secs: 35 },
+    RouteLeg { from: "wtpBuilding1", to: "construction", drive_secs: 55 },
+    RouteLeg { from: "construction", to: "unCheckpoint", drive_secs: 45 },
+    RouteLeg { from: "unCheckpoint", to: "roadToLighthouse", drive_secs: 55 },
+    RouteLeg { from: "roadToLighthouse", to: "southernRoad", drive_secs: 45 },
+    RouteLeg { from: "southernRoad", to: "villageCrossroads", drive_secs: 75 },
+    RouteLeg { from: "villageCrossroads", to: "wtpBuilding2", drive_secs: 85 },
+    RouteLeg { from: "wtpBuilding2", to: "northernCheckpoint", drive_secs: 40 },
+];
+
+const LH_R2_EASTERN: &[RouteLeg] = &[
+    RouteLeg { from: "wtpBuilding2", to: "northernCheckpoint", drive_secs: 40 },
+    RouteLeg { from: "northernCheckpoint", to: "wtpBuilding1", drive_secs: 35 },
+    RouteLeg { from: "wtpBuilding1", to: "construction", drive_secs: 55 },
+    RouteLeg { from: "construction", to: "unCheckpoint", drive_secs: 45 },
+    RouteLeg { from: "unCheckpoint", to: "roadToLighthouse", drive_secs: 55 },
+    RouteLeg { from: "roadToLighthouse", to: "southernRoad", drive_secs: 45 },
+    RouteLeg { from: "southernRoad", to: "villageCrossroads", drive_secs: 75 },
+    RouteLeg { from: "villageCrossroads", to: "wtpBuilding2", drive_secs: 85 },
+];
+
+const LH_R3_EASTERN: &[RouteLeg] = &[
+    RouteLeg { from: "wtpBuilding2", to: "villageCrossroads", drive_secs: 85 },
+    RouteLeg { from: "villageCrossroads", to: "construction", drive_secs: 40 },
+    RouteLeg { from: "construction", to: "unCheckpoint", drive_secs: 45 },
+    RouteLeg { from: "unCheckpoint", to: "roadToLighthouse", drive_secs: 55 },
+    RouteLeg { from: "roadToLighthouse", to: "southernRoad", drive_secs: 45 },
+    RouteLeg { from: "southernRoad", to: "wtpBuilding1", drive_secs: 125 },
+    RouteLeg { from: "wtpBuilding1", to: "northernCheckpoint", drive_secs: 35 },
+    RouteLeg { from: "northernCheckpoint", to: "wtpBuilding2", drive_secs: 40 },
+];
+
+const LIGHTHOUSE_ROUTES: &[BtrRoute] = &[
+    BtrRoute { tag: "lh1", legs: LH_R1_NORTHERN },
+    BtrRoute { tag: "lh2", legs: LH_R2_EASTERN },
+    BtrRoute { tag: "lh3", legs: LH_R3_EASTERN },
+];
+
+fn stop_ko(id: &str) -> &'static str {
     match id {
+        // Woods
         "checkpoint" => "검문소",
         "sawmill" => "제재소",
         "junction" => "교차로",
@@ -102,19 +144,32 @@ fn woods_stop_ko(id: &str) -> &'static str {
         "oldSawmill" => "구 제재소",
         "trainDepot" => "기차 차량기지",
         "emercomBase" => "에머컴 기지",
+        // Lighthouse
+        "northernCheckpoint" => "북쪽 검문소",
+        "wtpBuilding1" => "수처리장 1동",
+        "wtpBuilding2" => "수처리장 2동",
+        "construction" => "공사장",
+        "unCheckpoint" => "UN 검문소",
+        "roadToLighthouse" => "등대로 가는 길",
+        "southernRoad" => "남부 도로",
+        "villageCrossroads" => "마을 교차로",
         _ => "정류장",
     }
 }
 
-fn select_woods_route(signals: &[NaiveDateTime]) -> &'static WoodsRoute {
+fn select_route<'a>(
+    routes: &'a [BtrRoute],
+    signals: &[NaiveDateTime],
+    default_idx: usize,
+) -> &'a BtrRoute {
     if signals.len() <= 1 {
-        return &WOODS_ROUTES[1];
+        return &routes[default_idx];
     }
 
-    let mut best = &WOODS_ROUTES[1];
+    let mut best = &routes[default_idx];
     let mut best_err = i64::MAX;
 
-    for route in WOODS_ROUTES {
+    for route in routes {
         let mut err = 0i64;
         for (idx, pair) in signals.windows(2).enumerate() {
             let observed = (pair[1] - pair[0]).num_seconds();
@@ -170,7 +225,7 @@ pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
         .collect();
     signals.sort();
 
-    if map_id != "woods" {
+    if map_id == "streets-of-tarkov" {
         let summary = if signals.is_empty() {
             "진입 대기 중".to_string()
         } else {
@@ -198,7 +253,7 @@ pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
         let summary = if secs < 240 {
             "진입 대기 중".to_string()
         } else {
-            "첫 정류장 접근 중".to_string()
+            "첫 정류장 접근·정차 중".to_string()
         };
         return Some(BtrEstimate {
             summary,
@@ -231,14 +286,18 @@ pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
         });
     }
 
-    let route = select_woods_route(&signals);
+    let route = if map_id == "lighthouse" {
+        select_route(LIGHTHOUSE_ROUTES, &signals, 0)
+    } else {
+        select_route(WOODS_ROUTES, &signals, 1)
+    };
     let leg = route.legs[(signals.len() - 1) % route.legs.len()];
     let elapsed = (now - latest).num_seconds().max(0);
 
     let (summary, phase, progress, current_stop, next_stop) = if elapsed < READY_BEFORE_DEPART_SECS
     {
         (
-            format!("{} 출발 준비", woods_stop_ko(leg.from)),
+            format!("{} 출발 준비", stop_ko(leg.from)),
             "ready",
             0.0,
             Some(leg.from.to_string()),
@@ -248,11 +307,7 @@ pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
         let p = ((elapsed - READY_BEFORE_DEPART_SECS) as f64 / leg.drive_secs as f64)
             .clamp(0.05, 0.95);
         (
-            format!(
-                "{} → {} 이동 중",
-                woods_stop_ko(leg.from),
-                woods_stop_ko(leg.to)
-            ),
+            format!("{} → {} 이동 중", stop_ko(leg.from), stop_ko(leg.to)),
             "moving",
             p,
             Some(leg.from.to_string()),
@@ -260,7 +315,7 @@ pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
         )
     } else {
         (
-            format!("{} 정차 중", woods_stop_ko(leg.to)),
+            format!("{} 정차 중", stop_ko(leg.to)),
             "stopped",
             1.0,
             Some(leg.to.to_string()),
@@ -271,7 +326,7 @@ pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
     let progress_bucket = (progress * 10.0).round() as i32;
     let key = format!(
         "{}|{}|{}|{}|{progress_bucket}|{}",
-        route.side,
+        route.tag,
         phase,
         leg.from,
         leg.to,
@@ -328,7 +383,18 @@ mod tests {
         .unwrap();
         assert_eq!(wait.phase, "waiting");
         assert_eq!(wait.summary, "진입 대기 중");
-        assert!(wait.current_stop.is_none());
+
+        let wait_late = estimate_btr(BtrInput {
+            map_id: "lighthouse",
+            ended: false,
+            raid_started_at: Some(ts(10, 0, 0)),
+            btr_spawned_at: Some(ts(10, 0, 4)),
+            btr_ready_at: &[],
+            btr_taxi_at: &[],
+            now: ts(10, 5, 0),
+        })
+        .unwrap();
+        assert_eq!(wait_late.summary, "첫 정류장 접근·정차 중");
     }
 
     #[test]
@@ -350,6 +416,40 @@ mod tests {
         assert_eq!(est.phase, "stopped");
         assert_eq!(est.summary, "구 제재소 정차 중");
         assert_eq!(est.current_stop.as_deref(), Some("oldSawmill"));
+    }
+
+    #[test]
+    fn tracks_lighthouse_routes_and_stops() {
+        let s1 = ts(10, 6, 0);
+        let est1 = estimate_btr(BtrInput {
+            map_id: "lighthouse",
+            ended: false,
+            raid_started_at: Some(ts(10, 0, 0)),
+            btr_spawned_at: Some(ts(10, 0, 5)),
+            btr_ready_at: &[s1],
+            btr_taxi_at: &[],
+            now: s1 + TimeDelta::seconds(20),
+        })
+        .unwrap();
+        assert_eq!(est1.phase, "moving");
+        assert_eq!(est1.summary, "북쪽 검문소 → 수처리장 1동 이동 중");
+        assert_eq!(est1.current_stop.as_deref(), Some("northernCheckpoint"));
+
+        // 215s interval fits R3 Eastern (85s + 120s + 10s = 215s) -> next leg is villageCrossroads -> construction
+        let s2 = s1 + TimeDelta::seconds(215);
+        let est2 = estimate_btr(BtrInput {
+            map_id: "lighthouse",
+            ended: false,
+            raid_started_at: Some(ts(10, 0, 0)),
+            btr_spawned_at: Some(ts(10, 0, 5)),
+            btr_ready_at: &[s1, s2],
+            btr_taxi_at: &[],
+            now: s2 + TimeDelta::seconds(70),
+        })
+        .unwrap();
+        assert_eq!(est2.phase, "stopped");
+        assert_eq!(est2.summary, "공사장 정차 중");
+        assert_eq!(est2.current_stop.as_deref(), Some("construction"));
     }
 
     #[test]

@@ -2,6 +2,7 @@ mod config;
 mod logging_patcher;
 mod maps;
 mod tracker;
+mod focus_watcher;
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -104,6 +105,8 @@ pub fn run() {
                 snapshot_arc,
                 rescan_arc,
             );
+
+            focus_watcher::spawn_focus_watcher(app.handle().clone(), click_through.clone());
 
             app.manage(CompactWindowState {
                 is_compact: compact_flag.clone(),

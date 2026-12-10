@@ -109,7 +109,7 @@ pub fn spawn_raid_tracker(
             pending_force_rescan = false;
 
             let btr_timer_due =
-                !last_btr_key.is_empty() && last_btr_tick.elapsed() >= Duration::from_secs(2);
+                !last_btr_key.is_empty() && last_btr_tick.elapsed() >= Duration::from_secs(1);
 
             if effective_changed || !first_poll_done || btr_timer_due {
                 if effective_changed || !first_poll_done {
