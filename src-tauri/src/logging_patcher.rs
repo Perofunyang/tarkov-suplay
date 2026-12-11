@@ -1,4 +1,5 @@
 use crate::config::{is_valid_game_root, GamePathState};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -90,7 +91,7 @@ fn is_game_running() -> bool {
 
 fn read_ai_data_level(game_root: &Path) -> Option<String> {
     let text = fs::read_to_string(game_root.join("Logging.config")).ok()?;
-    let val: Value = serde_json::from_str(&text).ok()?;
+    let val: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     let rules = val.get("rules")?.as_array()?;
     let matches: Vec<&Value> = rules
         .iter()
@@ -109,7 +110,7 @@ fn check_logging_ready(game_root: &Path) -> bool {
     let Ok(text) = fs::read_to_string(game_root.join("Logging.config")) else {
         return false;
     };
-    let Ok(val) = serde_json::from_str::<Value>(&text) else {
+    let Ok(val) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else {
         return false;
     };
     let Some(rules) = val.get("rules").and_then(|r| r.as_array()) else {
@@ -211,6 +212,48 @@ fn replace_file_atomic(target: &Path, new_bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+fn replace_rule_min_level_in_place(
+    text: &str,
+    file_name: &str,
+    expected_prev: &str,
+    target_level: &str,
+) -> Result<String, String> {
+    let obj_re = Regex::new(r"\{[^{}]*\}").unwrap();
+    let min_level_re = Regex::new(r#"("minLevel"\s*:\s*")([^"]+)(")"#).unwrap();
+
+    let rules_offset = text.find("\"rules\"").unwrap_or(0);
+    let search_area = &text[rules_offset..];
+
+    let mut matched_span: Option<(usize, usize)> = None;
+    for m in obj_re.find_iter(search_area) {
+        if let Ok(val) = serde_json::from_str::<Value>(m.as_str())
+            && val.get("fileName").and_then(|v| v.as_str()) == Some(file_name)
+            && let Some(cap) = min_level_re.captures(m.as_str())
+            && let Some(lv_match) = cap.get(2)
+            && lv_match.as_str() == expected_prev
+        {
+            let start = rules_offset + m.start() + lv_match.start();
+            let end = rules_offset + m.start() + lv_match.end();
+            if matched_span.is_some() {
+                return Err(format!(
+                    "{file_name} 규칙이 중복되어 인플레이스 변경을 중단했습니다."
+                ));
+            }
+            matched_span = Some((start, end));
+        }
+    }
+
+    let Some((start, end)) = matched_span else {
+        return Err(format!("{file_name}의 minLevel 위치를 찾지 못했습니다."));
+    };
+
+    let mut out = String::with_capacity(text.len() + target_level.len());
+    out.push_str(&text[..start]);
+    out.push_str(target_level);
+    out.push_str(&text[end..]);
+    Ok(out)
+}
+
 #[tauri::command]
 pub fn get_logging_status(app: AppHandle, state: State<GamePathState>) -> LoggingStatusDto {
     let cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
@@ -261,12 +304,14 @@ pub fn apply_trace_logging(app: AppHandle, state: State<GamePathState>) -> Resul
     let config_path = root.join("Logging.config");
     let original_bytes =
         fs::read(&config_path).map_err(|e| format!("Logging.config 읽기 실패: {e}"))?;
-    let mut doc: Value = serde_json::from_slice(&original_bytes)
+    let original_text = String::from_utf8(original_bytes.clone())
+        .map_err(|_| "Logging.config가 UTF-8 형식이 아닙니다.".to_string())?;
+    let doc: Value = serde_json::from_str(original_text.trim_start_matches('\u{feff}'))
         .map_err(|e| format!("Logging.config JSON 파싱 실패: {e}"))?;
 
     let rules = doc
-        .get_mut("rules")
-        .and_then(|r| r.as_array_mut())
+        .get("rules")
+        .and_then(|r| r.as_array())
         .ok_or("Logging.config에 rules 배열이 없습니다.")?;
 
     let desired = [
@@ -277,6 +322,7 @@ pub fn apply_trace_logging(app: AppHandle, state: State<GamePathState>) -> Resul
 
     let mut previous_map = HashMap::new();
     let mut applied_map = HashMap::new();
+    let mut updated_text = original_text;
 
     for (key, target_level) in desired {
         let mut match_indices = Vec::new();
@@ -290,7 +336,7 @@ pub fn apply_trace_logging(app: AppHandle, state: State<GamePathState>) -> Resul
                 "{key} 로그 규칙이 없거나 중복되어 있습니다. 게임 파일 무결성 복구를 확인해 주세요."
             ));
         }
-        let rule = &mut rules[match_indices[0]];
+        let rule = &rules[match_indices[0]];
         let prev = rule
             .get("minLevel")
             .and_then(|v| v.as_str())
@@ -303,16 +349,19 @@ pub fn apply_trace_logging(app: AppHandle, state: State<GamePathState>) -> Resul
         let target_idx = log_level_index(target_level).unwrap();
 
         if prev_idx > target_idx {
+            updated_text =
+                replace_rule_min_level_in_place(&updated_text, key, &prev, target_level)?;
             previous_map.insert(key.to_string(), prev);
             applied_map.insert(key.to_string(), target_level.to_string());
-            if let Some(obj) = rule.as_object_mut() {
-                obj.insert("minLevel".to_string(), Value::String(target_level.to_string()));
-            }
         }
     }
 
     if previous_map.is_empty() {
         return Ok("이미 상세 AI 로그(Trace)가 설정되어 있습니다!".to_string());
+    }
+
+    if serde_json::from_str::<Value>(updated_text.trim_start_matches('\u{feff}')).is_err() {
+        return Err("치환 후 JSON 유효성 검증에 실패해 적용을 중단했습니다.".to_string());
     }
 
     let bdir = backups_dir(&app).ok_or("백업 폴더 경로 오류")?;
@@ -323,7 +372,6 @@ pub fn apply_trace_logging(app: AppHandle, state: State<GamePathState>) -> Resul
     ));
     fs::write(&backup_path, &original_bytes).map_err(|e| format!("백업 저장 실패: {e}"))?;
 
-    let updated_text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
     let applied_hash = sha256_hex(updated_text.as_bytes());
 
     let mut logging_state = load_logging_state(&app);
@@ -459,4 +507,31 @@ pub fn cleanup_old_logs(state: State<GamePathState>) -> Result<String, String> {
 
     let mb = freed_bytes as f64 / (1024.0 * 1024.0);
     Ok(format!("7일 초과 로그 {deleted_files}개 삭제 완료 ({mb:.1} MB 확보)"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_place_replacement_preserves_crlf_and_byte_length() {
+        let orig = concat!(
+            "{\r\n",
+            "  \"rules\": [\r\n",
+            "    {\r\n",
+            "      \"fileName\": \"aiData\",\r\n",
+            "      \"minLevel\": \"Error\"\r\n",
+            "    },\r\n",
+            "    {\r\n",
+            "      \"fileName\": \"application\",\r\n",
+            "      \"minLevel\": \"Debug\"\r\n",
+            "    }\r\n",
+            "  ]\r\n",
+            "}\r\n"
+        );
+        let patched = replace_rule_min_level_in_place(orig, "aiData", "Error", "Trace").unwrap();
+        assert_eq!(patched.len(), orig.len());
+        assert!(patched.contains("\"fileName\": \"aiData\",\r\n      \"minLevel\": \"Trace\""));
+        assert!(patched.contains("\"fileName\": \"application\",\r\n      \"minLevel\": \"Debug\""));
+    }
 }
