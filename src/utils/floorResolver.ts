@@ -302,9 +302,35 @@ export function resolveFloorKeyForPosition(
   tolerance = 0
 ): string | null {
   for (const f of floors) {
-    if (!f.isMainGround && f.extents.length > 0 && matchesExtents(pos, f.extents, tolerance)) {
+    if (
+      !f.isMainGround &&
+      f.extents.length > 0 &&
+      matchesExtents(pos, f.extents, tolerance)
+    ) {
       return f.key;
     }
   }
   return floors.find((f) => f.isMainGround)?.key ?? null;
+}
+
+export function getMarkerFloorHint(
+  pos: [number, number, number],
+  tileFloors: TileFloorLayer[],
+  baseFloorKey: string
+): "up" | "down" | null {
+  const actualKey = resolveFloorKeyForPosition(pos, tileFloors, 0.15);
+  if (!actualKey || actualKey === baseFloorKey) return null;
+  const actual = tileFloors.find((f) => f.key === actualKey);
+  const base = tileFloors.find((f) => f.key === baseFloorKey);
+  if (!actual || !base) return null;
+  return actual.minHeight > base.minHeight ? "up" : "down";
+}
+
+export function getMarkerFloorLabel(
+  pos: [number, number, number],
+  tileFloors: TileFloorLayer[]
+): string | null {
+  const actualKey = resolveFloorKeyForPosition(pos, tileFloors, 0.15);
+  if (!actualKey) return null;
+  return tileFloors.find((f) => f.key === actualKey)?.label ?? null;
 }

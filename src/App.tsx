@@ -27,6 +27,7 @@ function App() {
     filters,
     toastEnabled,
     toasts,
+    recentDeathProfiles,
     refreshLoggingStatus,
     rescanLogs,
     toggleFilter,
@@ -71,16 +72,16 @@ function App() {
         compactMode ? "compact-mode" : ""
       }`}
     >
-      <div className="drag-bar" data-tauri-drag-region>
-        <span>TARKOV SUPLAY · {currentMap?.nameKo ?? selectedMapId}</span>
-        <span>
-          {compactMode ? "간소 (Alt+M) · " : ""}
-          {clickThrough ? "플레이 (Alt+O)" : "편집 (Alt+O)"}
-        </span>
-      </div>
-
       {!clickThrough && (
         <div className="toolbar">
+          <span
+            className="drag-grip"
+            data-tauri-drag-region
+            title="여기를 드래그하여 창 이동"
+          >
+            <span>⋮⋮</span>
+          </span>
+
           {!compactMode && (
             <select
               className="map-select"
@@ -179,6 +180,7 @@ function App() {
           error={error}
           clickThrough={clickThrough}
           markers={compactMode ? [] : visibleMarkers}
+          recentDeathProfiles={compactMode ? [] : recentDeathProfiles}
           btr={compactMode ? null : (raidSnapshot?.btr ?? null)}
           btrStops={currentBtrStops}
           filters={filters}

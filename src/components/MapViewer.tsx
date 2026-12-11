@@ -13,6 +13,8 @@ import {
   detectConfiguredSvgFloors,
   filterBySvgFloor,
   filterByTileFloor,
+  getMarkerFloorHint,
+  getMarkerFloorLabel,
   SvgFloorLayer,
 } from "../utils/floorResolver";
 import {
@@ -21,6 +23,7 @@ import {
   buildClusterTooltip,
   clusterMarkers,
   escapeHtml,
+  extractProfileFromMarkerId,
   shouldShowMarker,
 } from "../utils/markerIcons";
 
@@ -31,6 +34,7 @@ interface MapViewerProps {
   error: string | null;
   clickThrough: boolean;
   markers: AiMarker[];
+  recentDeathProfiles: string[];
   btr: BtrStatus | null;
   btrStops: BtrStop[];
   filters: MarkerFilters;
@@ -39,7 +43,6 @@ interface MapViewerProps {
 
 function normalizeBtrStopKey(name: string): string {
   const s = name.toLowerCase();
-  // Woods
   if ((s.includes("old") && s.includes("sawmill")) || s.includes("abandoned")) {
     return "oldSawmill";
   }
@@ -50,7 +53,6 @@ function normalizeBtrStopKey(name: string): string {
   if (s.includes("depot") || s.includes("train")) return "trainDepot";
   if (s.includes("emercom")) return "emercomBase";
   if (s.includes("junction")) return "junction";
-  // Lighthouse
   if (s.includes("northern") && s.includes("checkpoint")) {
     return "northernCheckpoint";
   }
@@ -67,7 +69,6 @@ function normalizeBtrStopKey(name: string): string {
   if (s.includes("village") && s.includes("crossroad")) {
     return "villageCrossroads";
   }
-  // Shared fallback
   if (s.includes("checkpoint")) return "checkpoint";
   if (s.includes("village")) return "sunkenVillage";
   return s;
@@ -84,6 +85,7 @@ export function MapViewer({
   error,
   clickThrough,
   markers,
+  recentDeathProfiles,
   btr,
   btrStops,
   filters,
@@ -95,9 +97,9 @@ export function MapViewer({
   const aiLayerRef = useRef<L.LayerGroup | null>(null);
   const btrLayerRef = useRef<L.LayerGroup | null>(null);
   const boundsRef = useRef<L.LatLngBounds | null>(null);
+  const lastClusterSigRef = useRef<string>("");
   const needsFitRef = useRef<boolean>(false);
   const lastViewportSizeRef = useRef<{ w: number; h: number } | null>(null);
-  const lastClusterSigRef = useRef<string>("");
   const [mapVersion, setMapVersion] = useState(0);
   const [tileStatusError, setTileStatusError] = useState<string | null>(null);
 
@@ -113,20 +115,25 @@ export function MapViewer({
   }, [mapConfig]);
 
   const [activeTileKey, setActiveTileKey] = useState<string>("");
-  const [tileShowAllPins, setTileShowAllPins] = useState<boolean>(false);
 
   useEffect(() => {
     if (!mapConfig || mapConfig.svgPath) {
       setActiveTileKey("");
       return;
     }
+    if (mapConfig.id === "the-lab") {
+      setActiveTileKey("ALL");
+      return;
+    }
     const def = tileFloors.find((f) => f.isDefault) ?? tileFloors[0];
     setActiveTileKey(def ? def.key : "");
-    setTileShowAllPins(false);
   }, [mapConfig, tileFloors]);
 
   const effectiveTileFloor = useMemo(() => {
     if (tileFloors.length === 0) return null;
+    if (activeTileKey === "ALL") {
+      return tileFloors.find((f) => f.isDefault) ?? tileFloors[0];
+    }
     return (
       tileFloors.find((f) => f.key === activeTileKey) ??
       tileFloors.find((f) => f.isDefault) ??
@@ -280,7 +287,7 @@ export function MapViewer({
     const layer = L.tileLayer(effectiveTileFloor.tilePath, {
       tileSize: mapConfig.tileSize || 256,
       bounds,
-      minZoom: -2,
+      minZoom: -4,
       minNativeZoom: mapConfig.minZoom,
       maxZoom: Math.max(mapConfig.maxZoom + 2, 7),
       maxNativeZoom: mapConfig.maxZoom,
@@ -314,7 +321,7 @@ export function MapViewer({
       baseVisible,
       tileFloors,
       effectiveTileFloor,
-      tileShowAllPins
+      activeTileKey === "ALL"
     );
   }, [
     markers,
@@ -323,7 +330,7 @@ export function MapViewer({
     svgFloors,
     activeSvgFloor,
     tileFloors,
-    tileShowAllPins,
+    activeTileKey,
     effectiveTileFloor,
   ]);
 
@@ -331,8 +338,22 @@ export function MapViewer({
     const group = aiLayerRef.current;
     if (!group) return;
 
+    const recentSet = new Set(recentDeathProfiles);
+    const showFloorHints =
+      !isSvgMode &&
+      activeTileKey === "ALL" &&
+      tileFloors.length >= 2 &&
+      Boolean(effectiveTileFloor);
+    const floorTagPrefix = showFloorHints ? `ALL:${effectiveTileFloor?.key ?? ""}` : "SINGLE";
+
     const clusters = clusterMarkers(floorFilteredMarkers);
-    const sig = buildClusterSignature(clusters, mapVersion, clickThrough);
+    const sig = buildClusterSignature(
+      clusters,
+      mapVersion,
+      clickThrough,
+      recentSet,
+      floorTagPrefix
+    );
 
     if (sig === lastClusterSigRef.current) return;
     lastClusterSigRef.current = sig;
@@ -340,15 +361,36 @@ export function MapViewer({
     group.clearLayers();
 
     for (const c of clusters) {
-      const latLng = gamePosToLatLng(c.representative.pos);
-      const icon = buildClusterIcon(c);
-      const tip = buildClusterTooltip(c);
+      const rep = c.representative;
+      const latLng = gamePosToLatLng(rep.pos);
+      const isRecentDeath =
+        !rep.alive &&
+        c.members.some((m) => recentSet.has(extractProfileFromMarkerId(m.id)));
+      const floorHint =
+        showFloorHints && effectiveTileFloor
+          ? getMarkerFloorHint(rep.pos, tileFloors, effectiveTileFloor.key)
+          : null;
+      const floorLabel = showFloorHints
+        ? getMarkerFloorLabel(rep.pos, tileFloors)
+        : null;
+
+      const icon = buildClusterIcon(c, isRecentDeath, floorHint);
+      const tip = buildClusterTooltip(c, floorLabel);
 
       L.marker(latLng, { icon, interactive: !clickThrough })
         .bindTooltip(tip, { direction: "top", offset: [0, -8] })
         .addTo(group);
     }
-  }, [mapVersion, floorFilteredMarkers, clickThrough]);
+  }, [
+    mapVersion,
+    floorFilteredMarkers,
+    clickThrough,
+    recentDeathProfiles,
+    isSvgMode,
+    activeTileKey,
+    tileFloors,
+    effectiveTileFloor,
+  ]);
 
   useEffect(() => {
     const group = btrLayerRef.current;
@@ -391,9 +433,7 @@ export function MapViewer({
       iconAnchor: [9, 9],
     });
 
-    const tip = `<b>BTR (추정 위치)</b><br/>${escapeHtml(btr.summary)}${
-      btr.detail ? `<br/>${escapeHtml(btr.detail)}` : ""
-    }`;
+    const tip = `<b>BTR (추정 위치)</b><br/>${escapeHtml(btr.summary)}`;
 
     L.marker(gamePosToLatLng(pos), { icon, interactive: !clickThrough })
       .bindTooltip(tip, { direction: "top", offset: [0, -8] })
@@ -464,8 +504,8 @@ export function MapViewer({
       ? null
       : svgFloors.find((f) => f.key === activeSvgFloor)?.label ?? null
     : tileFloors.length >= 2
-      ? tileShowAllPins
-        ? `${effectiveTileFloor?.label ?? ""} (전체 핀)`
+      ? activeTileKey === "ALL"
+        ? "전체 (1층 기반)"
         : effectiveTileFloor?.label ?? null
       : null;
 
@@ -514,24 +554,24 @@ export function MapViewer({
           onPointerDown={stopEvent}
           onMouseDown={stopEvent}
         >
+          <button
+            type="button"
+            className={`floor-btn ${activeTileKey === "ALL" ? "active" : ""}`}
+            onClick={() => setActiveTileKey("ALL")}
+            title="1층 지도 위에 모든 층의 스폰/사망 핀을 함께 표시합니다"
+          >
+            전체
+          </button>
           {tileFloors.map((f) => (
             <button
               key={f.key}
               type="button"
-              className={`floor-btn ${effectiveTileFloor?.key === f.key ? "active" : ""}`}
+              className={`floor-btn ${activeTileKey === f.key ? "active" : ""}`}
               onClick={() => setActiveTileKey(f.key)}
             >
               {f.label}
             </button>
           ))}
-          <button
-            type="button"
-            className={`floor-btn solo ${tileShowAllPins ? "active" : ""}`}
-            onClick={() => setTileShowAllPins((v) => !v)}
-            title="다른 층에 있는 AI 핀까지 모두 표시합니다"
-          >
-            전체 핀
-          </button>
         </div>
       )}
 

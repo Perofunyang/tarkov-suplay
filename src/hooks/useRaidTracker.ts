@@ -18,6 +18,8 @@ interface UseRaidTrackerOptions {
   onMapDetected: (mapId: string, sourceLabel: string) => void;
 }
 
+const ALERT_DURATION_MS = 6000;
+
 export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
   const [loggingStatus, setLoggingStatus] = useState<LoggingStatus | null>(null);
   const [raidSnapshot, setRaidSnapshot] = useState<RaidSnapshot | null>(null);
@@ -31,6 +33,7 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
   });
   const [toastEnabled, setToastEnabled] = useState(true);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
+  const [recentDeathProfiles, setRecentDeathProfiles] = useState<string[]>([]);
 
   const onMapDetectedRef = useRef(onMapDetected);
   onMapDetectedRef.current = onMapDetected;
@@ -41,6 +44,7 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
   toastEnabledRef.current = toastEnabled;
   const toastSeqRef = useRef(0);
   const toastTimersRef = useRef<Set<number>>(new Set());
+  const deathTimersRef = useRef<Set<number>>(new Set());
 
   const refreshLoggingStatus = useCallback(() => {
     invoke<LoggingStatus>("get_logging_status")
@@ -63,6 +67,26 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
   useEffect(() => {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
+
+    const markRecentDeaths = (events: FeedEvent[]) => {
+      const profiles = events
+        .filter((ev) => ev.kind === "death" && ev.id.startsWith("dd_"))
+        .map((ev) => ev.id.slice(3))
+        .filter(Boolean);
+      if (profiles.length === 0) return;
+
+      setRecentDeathProfiles((prev) =>
+        Array.from(new Set([...prev, ...profiles]))
+      );
+
+      for (const profile of profiles) {
+        const timerId = window.setTimeout(() => {
+          deathTimersRef.current.delete(timerId);
+          setRecentDeathProfiles((prev) => prev.filter((p) => p !== profile));
+        }, ALERT_DURATION_MS);
+        deathTimersRef.current.add(timerId);
+      }
+    };
 
     const pushToasts = (events: FeedEvent[]) => {
       const popupTargets = events.filter(
@@ -98,7 +122,7 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
         const timerId = window.setTimeout(() => {
           toastTimersRef.current.delete(timerId);
           setToasts((prev) => prev.filter((t) => t.id !== item.id));
-        }, 4500);
+        }, ALERT_DURATION_MS);
         toastTimersRef.current.add(timerId);
       }
     };
@@ -112,6 +136,7 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
       if (raidChanged) {
         lastRaidKeyRef.current = snap.raidKey;
         seenFeedIdsRef.current.clear();
+        setRecentDeathProfiles([]);
       }
 
       if (snap.feed.length === 0) {
@@ -132,11 +157,14 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
         return;
       }
 
-      if (!toastEnabledRef.current || snap.raidEnded || newEvents.length === 0) {
+      if (snap.raidEnded || newEvents.length === 0) {
         return;
       }
 
-      pushToasts(newEvents);
+      markRecentDeaths(newEvents);
+      if (toastEnabledRef.current) {
+        pushToasts(newEvents);
+      }
     };
 
     refreshLoggingStatus();
@@ -187,6 +215,10 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
         window.clearTimeout(timerId);
       }
       toastTimersRef.current.clear();
+      for (const timerId of deathTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      deathTimersRef.current.clear();
     };
   }, [refreshLoggingStatus]);
 
@@ -196,6 +228,7 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
     filters,
     toastEnabled,
     toasts,
+    recentDeathProfiles,
     refreshLoggingStatus,
     rescanLogs,
     toggleFilter,

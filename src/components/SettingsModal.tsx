@@ -137,7 +137,7 @@ export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) 
                   {!status?.hasLoggingConfig
                     ? "Logging.config 없음"
                     : status.traceReady
-                      ? `활성됨 (${status.aiDataLevel})`
+                      ? `활성화 (${status.aiDataLevel})`
                       : `비활성 (${status.aiDataLevel ?? "알 수 없음"})`}
                 </strong>
               </span>
@@ -150,7 +150,7 @@ export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) 
             </div>
 
             <div className="setting-hint">
-              ※ 보스/스캐브 좌표·사망 로그를 받으려면 게임을 끈 상태에서 상세 로그를 적용한 뒤 게임을 실행해야 합니다. BSG 런처 무결성 경고를 피하려면 사용 후 [원본 복구]를 누르세요.
+              ※ 보스/스캐브 좌표·사망 로그를 받으려면 게임을 끈 상태에서 상세 로그를 적용한 뒤 게임을 실행해야 합니다. BSG 런처 업데이트나 무결성 검사 전에는 [원본 복구]를 눌러 주세요.
             </div>
 
             <div className="setting-actions">
@@ -186,6 +186,27 @@ export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) 
               >
                 7일 초과 오래된 로그 삭제
               </button>
+            </div>
+          </div>
+
+          <div className="setting-section">
+            <div className="setting-label">단축키 및 자동 전환</div>
+            <div className="shortcut-list">
+              <div className="shortcut-row">
+                <kbd>Alt + O</kbd>
+                <span>편집 / 플레이(클릭 투과) 수동 전환</span>
+              </div>
+              <div className="shortcut-row">
+                <kbd>Alt + H</kbd>
+                <span>오버레이 숨기기 / 보이기</span>
+              </div>
+              <div className="shortcut-row">
+                <kbd>Alt + M</kbd>
+                <span>간소화 모드(지도 접기) 전환</span>
+              </div>
+            </div>
+            <div className="setting-hint">
+              타르코프 ↔ 오버레이 창으로 초점이 이동하면 자동으로 플레이/편집 모드가 전환됩니다. (창 이동은 툴바 왼쪽 ⋮⋮ 드래그)
             </div>
           </div>
 

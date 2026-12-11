@@ -5,8 +5,16 @@ use std::sync::{
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ForegroundTarget {
+    Tarkov,
+    SelfApp,
+    Other,
+}
+
 #[cfg(target_os = "windows")]
 mod win {
+    use super::ForegroundTarget;
     use std::ffi::c_void;
 
     type Hwnd = *mut c_void;
@@ -22,6 +30,7 @@ mod win {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        fn GetCurrentProcessId() -> u32;
         fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> Handle;
         fn QueryFullProcessImageNameW(
             h_process: Handle,
@@ -80,10 +89,10 @@ mod win {
         (title, class_name)
     }
 
-    pub fn is_tarkov_foreground() -> bool {
+    pub fn foreground_target() -> ForegroundTarget {
         let hwnd = unsafe { GetForegroundWindow() };
         if hwnd.is_null() {
-            return false;
+            return ForegroundTarget::Other;
         }
 
         let mut pid: u32 = 0;
@@ -91,35 +100,59 @@ mod win {
             GetWindowThreadProcessId(hwnd, &mut pid);
         }
 
+        let self_pid = unsafe { GetCurrentProcessId() };
+        if pid != 0 && pid == self_pid {
+            return ForegroundTarget::SelfApp;
+        }
+
         if let Some(is_eft) = process_is_tarkov(pid) {
-            return is_eft;
+            return if is_eft {
+                ForegroundTarget::Tarkov
+            } else {
+                ForegroundTarget::Other
+            };
         }
 
         let (title, class_name) = hwnd_title_and_class(hwnd);
-        class_name == "unitywndclass"
+        if class_name == "unitywndclass"
             && (title == "escapefromtarkov" || title == "escape from tarkov")
+        {
+            ForegroundTarget::Tarkov
+        } else {
+            ForegroundTarget::Other
+        }
     }
 }
 
 #[cfg(target_os = "windows")]
 pub fn spawn_focus_watcher(app: AppHandle, click_through: Arc<AtomicBool>) {
     std::thread::spawn(move || {
-        let mut was_tarkov = win::is_tarkov_foreground();
+        let mut prev_target = win::foreground_target();
 
         loop {
             std::thread::sleep(Duration::from_millis(250));
 
-            let is_tarkov = win::is_tarkov_foreground();
-            if !was_tarkov && is_tarkov {
-                let prev = click_through.swap(true, Ordering::Relaxed);
-                if !prev
-                    && let Some(window) = app.get_webview_window("main")
-                {
-                    let _ = window.set_ignore_cursor_events(true);
-                    let _ = window.emit("overlay-click-through", true);
+            let cur = win::foreground_target();
+            match cur {
+                ForegroundTarget::Tarkov if prev_target != ForegroundTarget::Tarkov => {
+                    if !click_through.swap(true, Ordering::Relaxed)
+                        && let Some(window) = app.get_webview_window("main")
+                    {
+                        let _ = window.set_ignore_cursor_events(true);
+                        let _ = window.emit("overlay-click-through", true);
+                    }
                 }
+                ForegroundTarget::SelfApp if prev_target != ForegroundTarget::SelfApp => {
+                    if click_through.swap(false, Ordering::Relaxed)
+                        && let Some(window) = app.get_webview_window("main")
+                    {
+                        let _ = window.set_ignore_cursor_events(false);
+                        let _ = window.emit("overlay-click-through", false);
+                    }
+                }
+                _ => {}
             }
-            was_tarkov = is_tarkov;
+            prev_target = cur;
         }
     });
 }

@@ -16,6 +16,11 @@ export function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
+export function extractProfileFromMarkerId(markerId: string): string {
+  const idx = markerId.indexOf("_");
+  return idx >= 0 ? markerId.slice(idx + 1) : markerId;
+}
+
 export function shouldShowMarker(
   marker: AiMarker,
   filters: MarkerFilters
@@ -97,21 +102,30 @@ export function clusterMarkers(markers: AiMarker[]): MarkerCluster[] {
 export function buildClusterSignature(
   clusters: MarkerCluster[],
   mapVersion: number,
-  clickThrough: boolean
+  clickThrough: boolean,
+  recentDeathSet: Set<string>,
+  floorTagPrefix: string
 ): string {
   return (
-    `${mapVersion}|${clickThrough ? 1 : 0}|` +
+    `${mapVersion}|${clickThrough ? 1 : 0}|${floorTagPrefix}|` +
     clusters
       .map((c) => {
         const r = c.representative;
         const myKillCount = c.members.filter((m) => m.killedByMe).length;
-        return `${c.key}:${r.alive ? 1 : 0}:${r.pos[0].toFixed(2)},${r.pos[1].toFixed(2)},${r.pos[2].toFixed(2)}:${r.time}:${r.zone}:${myKillCount}`;
+        const recent =
+          !r.alive &&
+          c.members.some((m) => recentDeathSet.has(extractProfileFromMarkerId(m.id)));
+        return `${c.key}:${r.alive ? 1 : 0}:${r.pos[0].toFixed(2)},${r.pos[1].toFixed(2)},${r.pos[2].toFixed(2)}:${r.time}:${r.zone}:${myKillCount}:${recent ? 1 : 0}`;
       })
       .join(";")
   );
 }
 
-export function buildClusterIcon(cluster: MarkerCluster): L.DivIcon {
+export function buildClusterIcon(
+  cluster: MarkerCluster,
+  isRecentDeath = false,
+  floorHint: "up" | "down" | null = null
+): L.DivIcon {
   const marker = cluster.representative;
   const count = cluster.members.length;
   const anyMyKill = cluster.members.some((m) => m.killedByMe);
@@ -125,6 +139,9 @@ export function buildClusterIcon(cluster: MarkerCluster): L.DivIcon {
   const showTag = marker.category === "boss" || marker.category === "btr";
   const countBadge =
     count >= 2 ? `<span class="pin-count-badge">${count}</span>` : "";
+  const floorBadge = floorHint
+    ? `<span class="pin-floor-hint ${floorHint}">${floorHint === "up" ? "▲" : "▼"}</span>`
+    : "";
 
   if (!marker.alive) {
     const cls = [
@@ -132,6 +149,7 @@ export function buildClusterIcon(cluster: MarkerCluster): L.DivIcon {
       `cat-${marker.category}`,
       diffCls,
       anyMyKill ? "my-kill" : "",
+      isRecentDeath ? "recent-death" : "",
     ]
       .filter(Boolean)
       .join(" ");
@@ -142,7 +160,7 @@ export function buildClusterIcon(cluster: MarkerCluster): L.DivIcon {
 
     return L.divIcon({
       className: "ai-pin-wrapper",
-      html: `<div class="${cls}">✕</div>${countBadge}${deadLabelHtml}`,
+      html: `<div class="${cls}">✕</div>${floorBadge}${countBadge}${deadLabelHtml}`,
       iconSize: [18, 18],
       iconAnchor: [9, 9],
     });
@@ -157,17 +175,21 @@ export function buildClusterIcon(cluster: MarkerCluster): L.DivIcon {
 
   return L.divIcon({
     className: "ai-pin-wrapper",
-    html: `<div class="ai-pin-alive cat-${marker.category} ${diffCls}">${innerSymbol}</div>${countBadge}${labelHtml}`,
+    html: `<div class="ai-pin-alive cat-${marker.category} ${diffCls}">${innerSymbol}</div>${floorBadge}${countBadge}${labelHtml}`,
     iconSize: [18, 18],
     iconAnchor: [9, 9],
   });
 }
 
-export function buildClusterTooltip(cluster: MarkerCluster): string {
+export function buildClusterTooltip(
+  cluster: MarkerCluster,
+  floorLabel: string | null = null
+): string {
   const rep = cluster.representative;
   const safeLabel = escapeHtml(rep.label);
   const safeTime = escapeHtml(rep.time);
   const safeZone = escapeHtml(rep.zone);
+  const floorText = floorLabel ? ` · ${escapeHtml(floorLabel)}` : "";
 
   if (cluster.members.length === 1) {
     const statusText = rep.alive
@@ -176,12 +198,12 @@ export function buildClusterTooltip(cluster: MarkerCluster): string {
         ? "사망 확인 · 내 킬"
         : "사망 확인";
     const zoneText = safeZone ? `<br/>구역: ${safeZone}` : "";
-    return `<b>${safeLabel}</b><br/>${statusText}<br/>시각: ${safeTime} · 고도 ${rep.pos[1].toFixed(1)}m${zoneText}`;
+    return `<b>${safeLabel}</b><br/>${statusText}<br/>시각: ${safeTime} · 고도 ${rep.pos[1].toFixed(1)}m${floorText}${zoneText}`;
   }
 
   const lines = cluster.members
     .map((m) => `· ${escapeHtml(m.label)}${m.killedByMe ? " [내 킬]" : ""}`)
     .join("<br/>");
   const stateTitle = rep.alive ? "겹친 스폰" : "겹친 사망";
-  return `<b>${stateTitle} (${cluster.members.length}명)</b><br/>${lines}<br/>고도 ${rep.pos[1].toFixed(1)}m`;
+  return `<b>${stateTitle} (${cluster.members.length}명)</b><br/>${lines}<br/>고도 ${rep.pos[1].toFixed(1)}m${floorText}`;
 }
