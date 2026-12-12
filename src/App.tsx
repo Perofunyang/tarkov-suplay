@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
+import "./App.css";
 import { MapViewer } from "./components/MapViewer";
 import { RaidHud } from "./components/RaidHud";
 import { SettingsModal } from "./components/SettingsModal";
 import { useMapCatalog } from "./hooks/useMapCatalog";
 import { useOverlayWindow } from "./hooks/useOverlayWindow";
 import { useRaidTracker } from "./hooks/useRaidTracker";
-import "./App.css";
 
 function App() {
   const {
