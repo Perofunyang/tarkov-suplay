@@ -8,9 +8,32 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
 
 #[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
 pub struct AppConfig {
     pub game_root: Option<String>,
     pub logs_dir: Option<String>,
+    pub screenshots_dir: Option<String>,
+    pub auto_delete_screenshots: bool,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct AppConfigDto {
+    pub game_root: Option<String>,
+    pub logs_dir: Option<String>,
+    pub screenshots_dir: Option<String>,
+    pub auto_delete_screenshots: bool,
+}
+
+impl From<&AppConfig> for AppConfigDto {
+    fn from(c: &AppConfig) -> Self {
+        Self {
+            game_root: c.game_root.clone(),
+            logs_dir: c.logs_dir.clone(),
+            screenshots_dir: c.screenshots_dir.clone(),
+            auto_delete_screenshots: c.auto_delete_screenshots,
+        }
+    }
 }
 
 pub struct GamePathState {
@@ -23,6 +46,86 @@ fn config_file_path(app: &AppHandle) -> Option<PathBuf> {
 
 pub fn is_valid_game_root(dir: &Path) -> bool {
     dir.join("EscapeFromTarkov.exe").is_file() && dir.join("Logging.config").is_file()
+}
+
+#[cfg(target_os = "windows")]
+fn windows_documents_dir() -> Option<PathBuf> {
+    use std::ffi::c_void;
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHGetFolderPathW(
+            hwnd: *mut c_void,
+            csidl: i32,
+            h_token: *mut c_void,
+            dw_flags: u32,
+            psz_path: *mut u16,
+        ) -> i32;
+    }
+
+    const CSIDL_PERSONAL: i32 = 0x0005;
+    let mut buf = [0u16; 260];
+    let hr = unsafe {
+        SHGetFolderPathW(
+            std::ptr::null_mut(),
+            CSIDL_PERSONAL,
+            std::ptr::null_mut(),
+            0,
+            buf.as_mut_ptr(),
+        )
+    };
+    if hr != 0 {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    if len == 0 {
+        return None;
+    }
+    let path = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
+    if path.is_dir() { Some(path) } else { None }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn windows_documents_dir() -> Option<PathBuf> {
+    None
+}
+
+pub fn discover_screenshots_dir() -> Option<String> {
+    let mut doc_candidates: Vec<PathBuf> = Vec::new();
+    if let Some(win_docs) = windows_documents_dir() {
+        doc_candidates.push(win_docs);
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let p = PathBuf::from(profile);
+        doc_candidates.push(p.join("Documents"));
+        doc_candidates.push(p.join(r"OneDrive\Documents"));
+    }
+    for env_key in ["OneDrive", "OneDriveConsumer"] {
+        if let Ok(od) = std::env::var(env_key) {
+            doc_candidates.push(PathBuf::from(od).join("Documents"));
+        }
+    }
+
+    for doc in doc_candidates {
+        let eft_ss = doc.join(r"Escape from Tarkov\Screenshots");
+        if eft_ss.is_dir() {
+            let canon = fs::canonicalize(&eft_ss).unwrap_or(eft_ss);
+            return Some(
+                canon
+                    .to_string_lossy()
+                    .trim_start_matches(r"\\?\")
+                    .to_string(),
+            );
+        }
+    }
+
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let eft_root = PathBuf::from(profile).join(r"Documents\Escape from Tarkov");
+        if eft_root.is_dir() {
+            return Some(eft_root.join("Screenshots").to_string_lossy().to_string());
+        }
+    }
+    None
 }
 
 fn collect_steam_roots(candidates: &mut Vec<PathBuf>) {
@@ -146,6 +249,7 @@ pub fn init_app_config(app: &AppHandle) -> AppConfig {
         && let Ok(text) = fs::read_to_string(&path)
         && let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&text)
     {
+        let mut updated = false;
         if cfg.game_root.is_none()
             && let Some(logs) = &cfg.logs_dir
         {
@@ -154,27 +258,53 @@ pub fn init_app_config(app: &AppHandle) -> AppConfig {
                 && is_valid_game_root(parent)
             {
                 cfg.game_root = Some(parent.to_string_lossy().to_string());
-                save_app_config(app, &cfg);
+                updated = true;
             }
+        }
+        if cfg
+            .screenshots_dir
+            .as_ref()
+            .is_none_or(|s| !Path::new(s).is_dir())
+            && let Some(ss) = discover_screenshots_dir()
+        {
+            cfg.screenshots_dir = Some(ss);
+            updated = true;
+        }
+        if updated {
+            save_app_config(app, &cfg);
         }
         if cfg.game_root.as_ref().is_some_and(|r| Path::new(r).is_dir())
             || cfg.logs_dir.as_ref().is_some_and(|l| Path::new(l).is_dir())
+            || cfg
+                .screenshots_dir
+                .as_ref()
+                .is_some_and(|s| Path::new(s).is_dir())
         {
             return cfg;
         }
     }
 
-    if let Some(root) = discover_installations().into_iter().next() {
-        let logs = PathBuf::from(&root).join("Logs");
-        let cfg = AppConfig {
-            game_root: Some(root),
-            logs_dir: Some(logs.to_string_lossy().to_string()),
-        };
-        save_app_config(app, &cfg);
-        return cfg;
-    }
+    let root = discover_installations().into_iter().next();
+    let logs = root
+        .as_ref()
+        .map(|r| PathBuf::from(r).join("Logs").to_string_lossy().to_string());
+    let cfg = AppConfig {
+        game_root: root,
+        logs_dir: logs,
+        screenshots_dir: discover_screenshots_dir(),
+        auto_delete_screenshots: false,
+    };
+    save_app_config(app, &cfg);
+    cfg
+}
 
-    AppConfig::default()
+#[tauri::command]
+pub fn get_app_config(state: State<GamePathState>) -> AppConfigDto {
+    state
+        .config
+        .lock()
+        .map(|g| AppConfigDto::from(&*g))
+        .unwrap_or_else(|_| AppConfigDto::from(&AppConfig::default()))
 }
 
 #[tauri::command]
@@ -187,33 +317,65 @@ pub fn set_game_or_logs_dir(
     app: AppHandle,
     state: State<GamePathState>,
     path: String,
-) -> Result<AppConfig, String> {
+) -> Result<AppConfigDto, String> {
     let p = PathBuf::from(path.trim());
     if !p.is_dir() {
         return Err("존재하지 않는 폴더 경로입니다.".to_string());
     }
 
-    let next_cfg = if is_valid_game_root(&p) {
-        AppConfig {
-            game_root: Some(p.to_string_lossy().to_string()),
-            logs_dir: Some(p.join("Logs").to_string_lossy().to_string()),
-        }
+    let mut next_cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+    if is_valid_game_root(&p) {
+        next_cfg.game_root = Some(p.to_string_lossy().to_string());
+        next_cfg.logs_dir = Some(p.join("Logs").to_string_lossy().to_string());
     } else if p.parent().is_some_and(is_valid_game_root) {
         let parent = p.parent().unwrap();
-        AppConfig {
-            game_root: Some(parent.to_string_lossy().to_string()),
-            logs_dir: Some(p.to_string_lossy().to_string()),
-        }
+        next_cfg.game_root = Some(parent.to_string_lossy().to_string());
+        next_cfg.logs_dir = Some(p.to_string_lossy().to_string());
     } else {
-        AppConfig {
-            game_root: None,
-            logs_dir: Some(p.to_string_lossy().to_string()),
-        }
-    };
+        next_cfg.game_root = None;
+        next_cfg.logs_dir = Some(p.to_string_lossy().to_string());
+    }
 
     if let Ok(mut g) = state.config.lock() {
         *g = next_cfg.clone();
     }
     save_app_config(&app, &next_cfg);
-    Ok(next_cfg)
+    Ok(AppConfigDto::from(&next_cfg))
+}
+
+#[tauri::command]
+pub fn set_screenshots_dir(
+    app: AppHandle,
+    state: State<GamePathState>,
+    path: String,
+) -> Result<AppConfigDto, String> {
+    let p = PathBuf::from(path.trim());
+    if !p.is_dir() {
+        return Err("존재하지 않는 스크린샷 폴더 경로입니다.".to_string());
+    }
+
+    let mut next_cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+    next_cfg.screenshots_dir = Some(p.to_string_lossy().to_string());
+
+    if let Ok(mut g) = state.config.lock() {
+        *g = next_cfg.clone();
+    }
+    save_app_config(&app, &next_cfg);
+    Ok(AppConfigDto::from(&next_cfg))
+}
+
+#[tauri::command]
+pub fn set_auto_delete_screenshots(
+    app: AppHandle,
+    state: State<GamePathState>,
+    enabled: bool,
+) -> AppConfigDto {
+    let mut next_cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+    next_cfg.auto_delete_screenshots = enabled;
+
+    if let Ok(mut g) = state.config.lock() {
+        *g = next_cfg.clone();
+    }
+    save_app_config(&app, &next_cfg);
+    AppConfigDto::from(&next_cfg)
 }

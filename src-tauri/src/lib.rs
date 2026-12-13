@@ -3,6 +3,7 @@ mod logging_patcher;
 mod maps;
 mod tracker;
 mod focus_watcher;
+mod screenshot_watcher;
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -92,6 +93,16 @@ pub fn run() {
             app.manage(config::GamePathState {
                 config: config_arc.clone(),
             });
+
+            let player_pos_arc = Arc::new(Mutex::new(None));
+                app.manage(screenshot_watcher::PlayerTrackerState {
+                    latest_position: player_pos_arc.clone(),
+                });
+                screenshot_watcher::spawn_screenshot_watcher(
+                    app.handle().clone(),
+                    config_arc.clone(),
+                    player_pos_arc,
+                );
 
             let snapshot_arc = Arc::new(Mutex::new(None));
             let rescan_arc = Arc::new(Mutex::new(false));
@@ -189,6 +200,11 @@ pub fn run() {
             toggle_compact_mode,
             set_compact_height,
             get_shortcut_warnings,
+            config::get_app_config,
+            config::set_screenshots_dir,
+            config::set_auto_delete_screenshots,
+            screenshot_watcher::get_player_position,
+            screenshot_watcher::clear_player_position,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

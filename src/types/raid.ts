@@ -124,3 +124,17 @@ export interface MarkerFilters {
   scav: boolean;
   dead: boolean;
 }
+
+export interface AppConfigDto {
+  gameRoot: string | null;
+  logsDir: string | null;
+  screenshotsDir: string | null;
+  autoDeleteScreenshots: boolean;
+}
+
+export interface PlayerPosition {
+  pos: [number, number, number];
+  forward: [number, number];
+  time: string;
+  fileName: string;
+}

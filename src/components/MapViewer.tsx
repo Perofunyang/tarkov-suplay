@@ -3,8 +3,15 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "./MapViewer.css";
 import { BtrStop, MapConfig } from "../types/map";
-import { AiMarker, BtrStatus, MarkerFilters, ToastNotice } from "../types/raid";
 import {
+  AiMarker,
+  BtrStatus,
+  MarkerFilters,
+  PlayerPosition,
+  ToastNotice,
+} from "../types/raid";
+import {
+  computeScreenHeadingDeg,
   createTarkovCRS,
   gamePosToLatLng,
   toLatLngBounds,
@@ -17,6 +24,7 @@ import {
   FloorExtentRef,
   getFloorHintFromList,
   getFloorLabelFromList,
+  resolveFloorKeyForPosition,
   SvgFloorLayer,
 } from "../utils/floorResolver";
 import {
@@ -37,6 +45,7 @@ interface MapViewerProps {
   clickThrough: boolean;
   markers: AiMarker[];
   recentDeathProfiles: string[];
+  playerPosition: PlayerPosition | null;
   btr: BtrStatus | null;
   btrStops: BtrStop[];
   filters: MarkerFilters;
@@ -88,6 +97,7 @@ export function MapViewer({
   clickThrough,
   markers,
   recentDeathProfiles,
+  playerPosition,
   btr,
   btrStops,
   filters,
@@ -98,8 +108,10 @@ export function MapViewer({
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const aiLayerRef = useRef<L.LayerGroup | null>(null);
   const btrLayerRef = useRef<L.LayerGroup | null>(null);
+  const playerLayerRef = useRef<L.LayerGroup | null>(null);
   const boundsRef = useRef<L.LatLngBounds | null>(null);
   const lastClusterSigRef = useRef<string>("");
+  const lastAutoFloorFileRef = useRef<string>("");
   const needsFitRef = useRef<boolean>(false);
   const lastViewportSizeRef = useRef<{ w: number; h: number } | null>(null);
   const [mapVersion, setMapVersion] = useState(0);
@@ -110,6 +122,7 @@ export function MapViewer({
   const [svgFloors, setSvgFloors] = useState<SvgFloorLayer[]>([]);
   const [activeSvgFloor, setActiveSvgFloor] = useState<string>("ALL");
   const [soloSvgFloor, setSoloSvgFloor] = useState<boolean>(false);
+  const [autoFloor, setAutoFloor] = useState<boolean>(true);
 
   const tileFloors = useMemo(() => {
     if (!mapConfig || mapConfig.svgPath) return [];
@@ -180,6 +193,7 @@ export function MapViewer({
 
     setTileStatusError(null);
     lastClusterSigRef.current = "";
+    lastAutoFloorFileRef.current = "";
     needsFitRef.current = false;
     lastViewportSizeRef.current = null;
 
@@ -203,6 +217,7 @@ export function MapViewer({
     mapRef.current = map;
     aiLayerRef.current = L.layerGroup().addTo(map);
     btrLayerRef.current = L.layerGroup().addTo(map);
+    playerLayerRef.current = L.layerGroup().addTo(map);
 
     if (cfg.svgPath && svg) {
       const parser = new DOMParser();
@@ -283,6 +298,7 @@ export function MapViewer({
       lastClusterSigRef.current = "";
       needsFitRef.current = false;
       lastViewportSizeRef.current = null;
+      playerLayerRef.current = null;
       btrLayerRef.current = null;
       aiLayerRef.current = null;
       tileLayerRef.current = null;
@@ -332,6 +348,26 @@ export function MapViewer({
     layer.addTo(map);
     tileLayerRef.current = layer;
   }, [mapVersion, mapConfig, effectiveTileFloor]);
+
+  // PrintScreen 새 좌표 수신 시 현재 고도에 맞는 층으로 자동 전환
+  useEffect(() => {
+    if (!autoFloor || !playerPosition || floorExtentList.length < 2) return;
+    if (lastAutoFloorFileRef.current === playerPosition.fileName) return;
+
+    const targetKey = resolveFloorKeyForPosition(
+      playerPosition.pos,
+      floorExtentList,
+      isSvgMode ? 0 : 0.15
+    );
+    if (!targetKey) return;
+
+    lastAutoFloorFileRef.current = playerPosition.fileName;
+    if (isSvgMode) {
+      setActiveSvgFloor(targetKey);
+    } else {
+      setActiveTileKey(targetKey);
+    }
+  }, [autoFloor, playerPosition, floorExtentList, isSvgMode]);
 
   const floorFilteredMarkers = useMemo(() => {
     const baseVisible = markers.filter((m) => shouldShowMarker(m, filters));
@@ -474,6 +510,65 @@ export function MapViewer({
   }, [mapVersion, btr, btrStops, filters.special, clickThrough]);
 
   useEffect(() => {
+    const group = playerLayerRef.current;
+    const map = mapRef.current;
+    if (!group || !map) return;
+
+    group.clearLayers();
+    if (!playerPosition) return;
+
+    const headingDeg = computeScreenHeadingDeg(
+      map,
+      playerPosition.pos,
+      playerPosition.forward
+    );
+
+    const coneHtml =
+      headingDeg !== null
+        ? `<svg class="player-fov-svg" viewBox="0 0 64 64" style="transform: rotate(${headingDeg.toFixed(1)}deg)">
+             <defs>
+               <linearGradient id="playerFovGrad" x1="0" y1="1" x2="0" y2="0">
+                 <stop offset="0%" stop-color="#10b981" stop-opacity="0.55" />
+                 <stop offset="100%" stop-color="#10b981" stop-opacity="0.04" />
+               </linearGradient>
+             </defs>
+             <path d="M32,32 L14,4 A28,28 0 0,1 50,4 Z" fill="url(#playerFovGrad)" />
+             <line x1="32" y1="32" x2="32" y2="6" stroke="#6ee7b7" stroke-width="1.6" stroke-linecap="round" />
+           </svg>`
+        : "";
+
+    const icon = L.divIcon({
+      className: "player-pin-wrapper",
+      html: `${coneHtml}<div class="player-pin-dot"></div>`,
+      iconSize: [64, 64],
+      iconAnchor: [32, 32],
+    });
+
+    const floorLabel =
+      floorExtentList.length >= 2
+        ? getFloorLabelFromList(
+            playerPosition.pos,
+            floorExtentList,
+            isSvgMode ? 0 : 0.15
+          )
+        : null;
+    const floorPart = floorLabel ? ` · ${escapeHtml(floorLabel)}` : "";
+    const tip = `<b>내 위치 (PrintScreen)</b><br/>시각: ${escapeHtml(
+      playerPosition.time
+    )} · 고도 ${playerPosition.pos[1].toFixed(1)}m${floorPart}<br/>좌표: (${playerPosition.pos[0].toFixed(
+      1
+    )}, ${playerPosition.pos[2].toFixed(1)})`;
+
+    L.marker(gamePosToLatLng(playerPosition.pos), {
+      icon,
+      interactive: !clickThrough,
+      zIndexOffset: 900,
+    })
+      .bindTooltip(tip, { direction: "top", offset: [0, -10] })
+      .addTo(group);
+  }, [mapVersion, playerPosition, clickThrough, floorExtentList, isSvgMode]);
+
+  useEffect(() => {
     if (!isSvgMode || svgFloors.length === 0) return;
 
     if (activeSvgFloor === "ALL") {
@@ -570,16 +665,26 @@ export function MapViewer({
               {f.label}
             </button>
           ))}
-          {activeSvgFloor !== "ALL" && (
+          <div className="floor-bar-right">
+            {activeSvgFloor !== "ALL" && (
+              <button
+                type="button"
+                className={`floor-btn solo ${soloSvgFloor ? "active" : ""}`}
+                onClick={() => setSoloSvgFloor((v) => !v)}
+                title="아래층 흐린 배경까지 숨기고 선택한 층만 단독으로 봅니다"
+              >
+                이 층만
+              </button>
+            )}
             <button
               type="button"
-              className={`floor-btn solo ${soloSvgFloor ? "active" : ""}`}
-              onClick={() => setSoloSvgFloor((v) => !v)}
-              title="아래층 흐린 배경까지 숨기고 선택한 층만 단독으로 봅니다"
+              className={`floor-btn solo ${autoFloor ? "active" : ""}`}
+              onClick={() => setAutoFloor((v) => !v)}
+              title="PrintScreen 입력 시 내 고도에 맞는 층으로 자동 전환합니다"
             >
-              이 층만
+              자동층
             </button>
-          )}
+          </div>
         </div>
       )}
 
@@ -607,6 +712,16 @@ export function MapViewer({
               {f.label}
             </button>
           ))}
+          <div className="floor-bar-right">
+            <button
+              type="button"
+              className={`floor-btn solo ${autoFloor ? "active" : ""}`}
+              onClick={() => setAutoFloor((v) => !v)}
+              title="PrintScreen 입력 시 내 고도에 맞는 층으로 자동 전환합니다"
+            >
+              자동층
+            </button>
+          </div>
         </div>
       )}
 

@@ -45,3 +45,23 @@ export function toLatLngBounds(
 export function gamePosToLatLng(pos: [number, number, number]): L.LatLng {
   return L.latLng(pos[2], pos[0]);
 }
+
+export function computeScreenHeadingDeg(
+  map: L.Map,
+  pos: [number, number, number],
+  forward: [number, number]
+): number | null {
+  const [fx, fz] = forward;
+  if (fx * fx + fz * fz < 1e-6) return null;
+
+  const p1 = map.project(gamePosToLatLng(pos), 0);
+  const p2 = map.project(
+    gamePosToLatLng([pos[0] + fx * 10, pos[1], pos[2] + fz * 10]),
+    0
+  );
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  if (dx * dx + dy * dy < 1e-9) return null;
+
+  return (Math.atan2(dx, -dy) * 180) / Math.PI;
+}

@@ -1,8 +1,8 @@
-import "./SettingsModal.css";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { LoggingStatus } from "../types/raid";
+import "./SettingsModal.css";
+import { AppConfigDto, LoggingStatus } from "../types/raid";
 
 interface SettingsModalProps {
   onClose: () => void;
@@ -11,6 +11,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) {
   const [status, setStatus] = useState<LoggingStatus | null>(null);
+  const [appConfig, setAppConfig] = useState<AppConfigDto | null>(null);
   const [discovered, setDiscovered] = useState<string[]>([]);
   const [message, setMessage] = useState<string>("");
   const [isError, setIsError] = useState<boolean>(false);
@@ -18,8 +19,12 @@ export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) 
 
   const refresh = async () => {
     try {
-      const s = await invoke<LoggingStatus>("get_logging_status");
+      const [s, cfg] = await Promise.all([
+        invoke<LoggingStatus>("get_logging_status"),
+        invoke<AppConfigDto>("get_app_config"),
+      ]);
       setStatus(s);
+      setAppConfig(cfg);
     } catch (err) {
       setIsError(true);
       setMessage(String(err));
@@ -48,6 +53,40 @@ export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) 
         setIsError(true);
         setMessage(String(err));
       }
+    }
+  };
+
+  const handleSelectScreenshotsFolder = async () => {
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: "타르코프 Screenshots 폴더를 선택하세요",
+    });
+    if (typeof selected === "string") {
+      try {
+        const cfg = await invoke<AppConfigDto>("set_screenshots_dir", {
+          path: selected,
+        });
+        setAppConfig(cfg);
+        setIsError(false);
+        setMessage("스크린샷 폴더를 저장했습니다.");
+      } catch (err) {
+        setIsError(true);
+        setMessage(String(err));
+      }
+    }
+  };
+
+  const handleToggleAutoDelete = async (enabled: boolean) => {
+    try {
+      const cfg = await invoke<AppConfigDto>("set_auto_delete_screenshots", {
+        enabled,
+      });
+      setAppConfig(cfg);
+      setIsError(false);
+    } catch (err) {
+      setIsError(true);
+      setMessage(String(err));
     }
   };
 
@@ -172,6 +211,33 @@ export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) 
                 원본 복구
               </button>
             </div>
+          </div>
+
+          <div className="setting-section">
+            <div className="setting-label">
+              스크린샷 내 위치 추적 (PrintScreen)
+            </div>
+            <div className="setting-path">
+              {appConfig?.screenshotsDir ??
+                "감지되지 않음 (기본: Documents\\Escape from Tarkov\\Screenshots)"}
+            </div>
+            <div className="setting-actions">
+              <button
+                type="button"
+                className="tool-btn"
+                onClick={handleSelectScreenshotsFolder}
+              >
+                스크린샷 폴더 선택
+              </button>
+            </div>
+            <label className="setting-toggle">
+              <input
+                type="checkbox"
+                checked={Boolean(appConfig?.autoDeleteScreenshots)}
+                onChange={(e) => handleToggleAutoDelete(e.target.checked)}
+              />
+              <span>좌표 읽은 스크린샷 자동 삭제 (1.5초 후 정리)</span>
+            </label>
           </div>
 
           <div className="setting-section">

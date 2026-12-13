@@ -24,6 +24,7 @@ function App() {
   const {
     loggingStatus,
     raidSnapshot,
+    playerPosition,
     filters,
     toastEnabled,
     toasts,
@@ -57,6 +58,18 @@ function App() {
       currentMap.aliases.includes(raidSnapshot.mapId);
     return matchesCurrentMap ? raidSnapshot.markers : [];
   }, [raidSnapshot, currentMap]);
+
+  const visiblePlayerPosition = useMemo(() => {
+    if (!playerPosition || !currentMap) return null;
+    if (
+      raidSnapshot?.mapId &&
+      raidSnapshot.mapId !== currentMap.id &&
+      !currentMap.aliases.includes(raidSnapshot.mapId)
+    ) {
+      return null;
+    }
+    return playerPosition;
+  }, [playerPosition, currentMap, raidSnapshot]);
 
   const handleOpenSettings = async () => {
     if (compactMode) {
@@ -181,6 +194,7 @@ function App() {
           clickThrough={clickThrough}
           markers={compactMode ? [] : visibleMarkers}
           recentDeathProfiles={compactMode ? [] : recentDeathProfiles}
+          playerPosition={compactMode ? null : visiblePlayerPosition}
           btr={compactMode ? null : (raidSnapshot?.btr ?? null)}
           btrStops={currentBtrStops}
           filters={filters}

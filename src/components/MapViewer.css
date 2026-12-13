@@ -38,8 +38,10 @@
   font-weight: 600;
 }
 
-.floor-btn.solo {
+.floor-bar-right {
   margin-left: auto;
+  display: flex;
+  gap: 3px;
 }
 
 .floor-btn.solo.active {
@@ -427,4 +429,32 @@
   line-height: 11px;
   text-align: center;
   pointer-events: none;
+}
+
+/* ===== PrintScreen Player Marker & FOV ===== */
+.player-pin-wrapper {
+  background: transparent;
+  border: none;
+  position: relative;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+}
+
+.player-fov-svg {
+  position: absolute;
+  inset: 0;
+  width: 64px;
+  height: 64px;
+  pointer-events: none;
+  transform-origin: 50% 50%;
+}
+
+.player-pin-dot {
+  position: relative;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #10b981;
+  border: 2px solid #ffffff;
 }

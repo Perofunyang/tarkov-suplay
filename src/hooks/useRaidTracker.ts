@@ -5,6 +5,7 @@ import {
   FeedEvent,
   LoggingStatus,
   MarkerFilters,
+  PlayerPosition,
   RaidSnapshot,
   ToastNotice,
 } from "../types/raid";
@@ -23,6 +24,9 @@ const ALERT_DURATION_MS = 6000;
 export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
   const [loggingStatus, setLoggingStatus] = useState<LoggingStatus | null>(null);
   const [raidSnapshot, setRaidSnapshot] = useState<RaidSnapshot | null>(null);
+  const [playerPosition, setPlayerPosition] = useState<PlayerPosition | null>(
+    null
+  );
   const [filters, setFilters] = useState<MarkerFilters>({
     boss: true,
     pmc: true,
@@ -131,12 +135,17 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
       if (disposed) return;
       setRaidSnapshot(snap);
 
+      const prevRaidKey = lastRaidKeyRef.current;
       const raidChanged =
-        Boolean(snap.raidKey) && snap.raidKey !== lastRaidKeyRef.current;
+        Boolean(snap.raidKey) && snap.raidKey !== prevRaidKey;
       if (raidChanged) {
         lastRaidKeyRef.current = snap.raidKey;
         seenFeedIdsRef.current.clear();
         setRecentDeathProfiles([]);
+        if (prevRaidKey !== "") {
+          setPlayerPosition(null);
+          invoke("clear_player_position").catch(console.error);
+        }
       }
 
       if (snap.feed.length === 0) {
@@ -182,6 +191,12 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
       })
       .catch(console.error);
 
+    invoke<PlayerPosition | null>("get_player_position")
+      .then((pos) => {
+        if (pos && !disposed) setPlayerPosition(pos);
+      })
+      .catch(console.error);
+
     const bind = (promise: Promise<() => void>) => {
       promise
         .then((unlisten) => {
@@ -206,6 +221,12 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
       })
     );
 
+    bind(
+      listen<PlayerPosition>("player-position-updated", (e) => {
+        if (!disposed) setPlayerPosition(e.payload);
+      })
+    );
+
     return () => {
       disposed = true;
       for (const fn of unlisteners) {
@@ -225,6 +246,7 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
   return {
     loggingStatus,
     raidSnapshot,
+    playerPosition,
     filters,
     toastEnabled,
     toasts,
