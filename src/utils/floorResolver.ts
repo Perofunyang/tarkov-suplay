@@ -313,24 +313,34 @@ export function resolveFloorKeyForPosition(
   return floors.find((f) => f.isMainGround)?.key ?? null;
 }
 
-export function getMarkerFloorHint(
-  pos: [number, number, number],
-  tileFloors: TileFloorLayer[],
-  baseFloorKey: string
-): "up" | "down" | null {
-  const actualKey = resolveFloorKeyForPosition(pos, tileFloors, 0.15);
-  if (!actualKey || actualKey === baseFloorKey) return null;
-  const actual = tileFloors.find((f) => f.key === actualKey);
-  const base = tileFloors.find((f) => f.key === baseFloorKey);
-  if (!actual || !base) return null;
-  return actual.minHeight > base.minHeight ? "up" : "down";
+export interface FloorExtentRef {
+  key: string;
+  label: string;
+  isMainGround: boolean;
+  extents: MapExtent[];
+  orderValue: number;
 }
 
-export function getMarkerFloorLabel(
+export function getFloorHintFromList(
   pos: [number, number, number],
-  tileFloors: TileFloorLayer[]
+  floors: FloorExtentRef[],
+  baseFloorKey: string,
+  tolerance = 0
+): "up" | "down" | null {
+  const actualKey = resolveFloorKeyForPosition(pos, floors, tolerance);
+  if (!actualKey || actualKey === baseFloorKey) return null;
+  const actual = floors.find((f) => f.key === actualKey);
+  const base = floors.find((f) => f.key === baseFloorKey);
+  if (!actual || !base || actual.orderValue === base.orderValue) return null;
+  return actual.orderValue > base.orderValue ? "up" : "down";
+}
+
+export function getFloorLabelFromList(
+  pos: [number, number, number],
+  floors: FloorExtentRef[],
+  tolerance = 0
 ): string | null {
-  const actualKey = resolveFloorKeyForPosition(pos, tileFloors, 0.15);
+  const actualKey = resolveFloorKeyForPosition(pos, floors, tolerance);
   if (!actualKey) return null;
-  return tileFloors.find((f) => f.key === actualKey)?.label ?? null;
+  return floors.find((f) => f.key === actualKey)?.label ?? null;
 }

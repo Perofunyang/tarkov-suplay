@@ -14,8 +14,9 @@ import {
   detectConfiguredSvgFloors,
   filterBySvgFloor,
   filterByTileFloor,
-  getMarkerFloorHint,
-  getMarkerFloorLabel,
+  FloorExtentRef,
+  getFloorHintFromList,
+  getFloorLabelFromList,
   SvgFloorLayer,
 } from "../utils/floorResolver";
 import {
@@ -141,6 +142,25 @@ export function MapViewer({
       tileFloors[0]
     );
   }, [tileFloors, activeTileKey]);
+
+  const floorExtentList = useMemo<FloorExtentRef[]>(() => {
+    if (isSvgMode) {
+      return svgFloors.map((f) => ({
+        key: f.key,
+        label: f.label,
+        isMainGround: f.isMainGround,
+        extents: f.extents,
+        orderValue: f.rank,
+      }));
+    }
+    return tileFloors.map((f) => ({
+      key: f.key,
+      label: f.label,
+      isMainGround: f.isMainGround,
+      extents: f.extents,
+      orderValue: f.minHeight,
+    }));
+  }, [isSvgMode, svgFloors, tileFloors]);
 
   const readyKey = !mapConfig
     ? ""
@@ -340,12 +360,17 @@ export function MapViewer({
     if (!group) return;
 
     const recentSet = new Set(recentDeathProfiles);
-    const showFloorHints =
-      !isSvgMode &&
-      activeTileKey === "ALL" &&
-      tileFloors.length >= 2 &&
-      Boolean(effectiveTileFloor);
-    const floorTagPrefix = showFloorHints ? `ALL:${effectiveTileFloor?.key ?? ""}` : "SINGLE";
+    const showFloorHints = isSvgMode
+      ? activeSvgFloor === "ALL" && svgFloors.length >= 2
+      : activeTileKey === "ALL" &&
+        tileFloors.length >= 2 &&
+        Boolean(effectiveTileFloor);
+
+    const baseFloorKey = isSvgMode
+      ? (svgFloors.find((f) => f.isMainGround) ?? svgFloors[0])?.key ?? ""
+      : effectiveTileFloor?.key ?? "";
+    const hintTolerance = isSvgMode ? 0 : 0.15;
+    const floorTagPrefix = showFloorHints ? `ALL:${baseFloorKey}` : "SINGLE";
 
     const clusters = clusterMarkers(floorFilteredMarkers);
     const sig = buildClusterSignature(
@@ -367,12 +392,16 @@ export function MapViewer({
       const isRecentDeath =
         !rep.alive &&
         c.members.some((m) => recentSet.has(extractProfileFromMarkerId(m.id)));
-      const floorHint =
-        showFloorHints && effectiveTileFloor
-          ? getMarkerFloorHint(rep.pos, tileFloors, effectiveTileFloor.key)
-          : null;
+      const floorHint = showFloorHints
+        ? getFloorHintFromList(
+            rep.pos,
+            floorExtentList,
+            baseFloorKey,
+            hintTolerance
+          )
+        : null;
       const floorLabel = showFloorHints
-        ? getMarkerFloorLabel(rep.pos, tileFloors)
+        ? getFloorLabelFromList(rep.pos, floorExtentList, hintTolerance)
         : null;
 
       const icon = buildClusterIcon(c, isRecentDeath, floorHint);
@@ -388,9 +417,12 @@ export function MapViewer({
     clickThrough,
     recentDeathProfiles,
     isSvgMode,
+    activeSvgFloor,
+    svgFloors,
     activeTileKey,
     tileFloors,
     effectiveTileFloor,
+    floorExtentList,
   ]);
 
   useEffect(() => {
@@ -501,9 +533,11 @@ export function MapViewer({
   };
 
   const currentFloorBadge = isSvgMode
-    ? activeSvgFloor === "ALL"
-      ? null
-      : svgFloors.find((f) => f.key === activeSvgFloor)?.label ?? null
+    ? svgFloors.length >= 2
+      ? activeSvgFloor === "ALL"
+        ? "전체"
+        : svgFloors.find((f) => f.key === activeSvgFloor)?.label ?? null
+      : null
     : tileFloors.length >= 2
       ? activeTileKey === "ALL"
         ? "전체 (1층 기반)"
