@@ -1,7 +1,63 @@
-# Tauri + React + Typescript
+# Tarkov Suplay
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+Windows용 **Escape from Tarkov PvE (로컬 호스트) 전용** 외부 투명 오버레이 앱입니다.  
+게임 메모리나 네트워크 패킷을 건드리지 않고, 게임이 기록하는 **로컬 로그 파일(`Logs`)**과 **`PrintScreen` 스크린샷 파일명**만 읽어 지도 위에 정보를 표시합니다.
 
-## Recommended IDE Setup
+> **주의**: 이 프로그램은 **PvE 싱글/로컬 호스트 레이드** 기준으로 동작합니다. 온라인 PvP 및 BSG 서버 호스팅 레이드(예: 타르코프 시내 PvE 등)에서는 클라이언트 로그에 적 AI 스폰/사망 좌표가 기록되지 않습니다. (단, `PrintScreen` 내 위치 표시는 모든 모드에서 동작합니다.)
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+---
+
+## 주요 기능
+
+- **투명 · 항상 위 오버레이 & 자동 모드 전환**
+  - 타르코프 창에 초점이 맞춰지면 자동으로 **플레이 모드(클릭 투과)**로 잠기고, `Alt + Tab` 등으로 오버레이 창에 초점이 돌아오면 **편집 모드**로 자동 전환됩니다.
+  - 지도 영역을 숨기고 카운터/알람만 띄우는 **간소화 모드(`Alt + M`)** 지원.
+- **13개 전 맵 & 다층 필터**
+  - SVG 지도 10개 + 타일 지도 3개(연구소, 미궁, 쇄빙선) 지원.
+  - 다층 맵 `전체` 보기 시 다른 층 핀에 `▲`(위층) / `▼`(지하) 힌트 및 툴팁 층 표기.
+- **실시간 PvE AI & 보스 추적**
+  - 보스 스폰 상태(대기 / 예정 / 없음 / 확정) 및 **호위 가드 생존/사망 별도 표시**.
+  - PMC 난이도 분포, 저격 스캐브, 특수 진영(블랙 디비전, 러시아군, 로그, 레이더, 민간인), 일반 스캐브 집계.
+  - 생존 시 스폰 좌표 핀 표시, 사망 시 `✕` 마커 전환 + **최근 사망 핀 6초 강조** & 실시간 팝업 알람.
+- **BTR 경로 추정**
+  - 삼림(Woods) 5개 노선 · 등대(Lighthouse) 3개 노선 기반 출발 신호 간격 추론.
+- **내 위치 & 시선 방향 (`PrintScreen`)**
+  - `PrintScreen` 스크린샷 파일명에서 좌표와 쿼터니언을 파싱해 **내 위치 + 시선 방향(FOV)** 표시 및 고도(`Y`) 기반 **자동 층 전환**.
+  - 좌표 읽기 완료 후 스크린샷 자동 삭제(1.5초 지연) 옵션 제공.
+- **설정 관리**
+  - 타르코프 설치 폴더 / 스크린샷 폴더 자동 탐색 및 수동 지정.
+  - `Logging.config` 인플레이스 `Trace` 적용(원본 바이트 크기 유지) / 원본 복구 / 7일 초과 오래된 로그 정리.
+
+---
+
+## 단축키
+
+| 단축키 | 동작 |
+| :---: | :--- |
+| **`Alt + O`** | 편집 모드 ↔ 플레이 모드(클릭 투과) 수동 전환 |
+| **`Alt + H`** | 오버레이 창 숨기기 / 보이기 |
+| **`Alt + M`** | 간소화 모드(지도 접기 / 펼치기) 전환 |
+
+- 편집 모드에서는 툴바 왼쪽 **`⋮⋮`** 손잡이를 드래그해 창을 이동할 수 있습니다.
+
+---
+
+## 사용 전 안내 (`Logging.config`)
+
+1. 상세 AI 좌표를 받으려면 **타르코프가 꺼진 상태**에서 오버레이 **[설정] → [상세 로그 켜기]**를 한 번 적용해야 합니다.
+2. 적용 시 원본 `Logging.config`는 자동 백업되며, 파일 크기를 원본과 동일하게 유지해 일반적인 런처 실행(`FastChecking`)을 통과하도록 처리합니다.
+3. **BSG 런처에서 게임 업데이트(`Update`)를 받거나 수동 무결성 검사(`Integrity check`)를 돌리기 전에는 먼저 [원본 복구]를 눌러 주세요.**
+
+---
+
+## 개발 및 빌드 방법
+
+### 요구 환경
+- Windows 10 / 11 (WebView2 런타임 기본 포함)
+- [Node.js](https://nodejs.org/)
+- [Rust](https://www.rust-lang.org/)
+
+### 개발 모드 실행
+```powershell
+npm install
+npm run tauri dev
