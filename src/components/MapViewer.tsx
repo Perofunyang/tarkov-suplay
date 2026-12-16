@@ -466,7 +466,7 @@ export function MapViewer({
     if (!group) return;
     group.clearLayers();
 
-    if (!filters.special || !btr || !btr.currentStop || btrStops.length === 0) {
+    if (!filters.btr || !btr || !btr.currentStop || btrStops.length === 0) {
       return;
     }
 
@@ -507,7 +507,7 @@ export function MapViewer({
     L.marker(gamePosToLatLng(pos), { icon, interactive: !clickThrough })
       .bindTooltip(tip, { direction: "top", offset: [0, -8] })
       .addTo(group);
-  }, [mapVersion, btr, btrStops, filters.special, clickThrough]);
+  }, [mapVersion, btr, btrStops, filters.btr, clickThrough]);
 
   useEffect(() => {
     const group = playerLayerRef.current;

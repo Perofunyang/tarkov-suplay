@@ -26,22 +26,31 @@ export function shouldShowMarker(
   filters: MarkerFilters
 ): boolean {
   if (!marker.alive && !filters.dead) return false;
-  if (marker.category === "boss" || marker.category === "follower") {
-    return filters.boss;
+  switch (marker.category) {
+    case "boss":
+    case "follower":
+      return filters.boss;
+    case "pmc":
+      return filters.pmc;
+    case "blackdiv":
+      return filters.blackdiv;
+    case "vsrf":
+      return filters.vsrf;
+    case "rogue":
+      return filters.rogue;
+    case "raider":
+      return filters.raider;
+    case "civilian":
+      return filters.civilian;
+    case "sniper":
+      return filters.sniper;
+    case "scav":
+      return filters.scav;
+    case "special":
+      return filters.special;
+    default:
+      return true;
   }
-  if (marker.category === "pmc") return filters.pmc;
-  if (
-    marker.category === "special" ||
-    marker.category === "blackdiv" ||
-    marker.category === "vsrf" ||
-    marker.category === "civilian" ||
-    marker.category === "btr"
-  ) {
-    return filters.special;
-  }
-  if (marker.category === "sniper") return filters.sniper;
-  if (marker.category === "scav") return filters.scav;
-  return true;
 }
 
 function difficultyRank(diff: string): number {
@@ -114,7 +123,9 @@ export function buildClusterSignature(
         const myKillCount = c.members.filter((m) => m.killedByMe).length;
         const recent =
           !r.alive &&
-          c.members.some((m) => recentDeathSet.has(extractProfileFromMarkerId(m.id)));
+          c.members.some((m) =>
+            recentDeathSet.has(extractProfileFromMarkerId(m.id))
+          );
         return `${c.key}:${r.alive ? 1 : 0}:${r.pos[0].toFixed(2)},${r.pos[1].toFixed(2)},${r.pos[2].toFixed(2)}:${r.time}:${r.zone}:${myKillCount}:${recent ? 1 : 0}`;
       })
       .join(";")

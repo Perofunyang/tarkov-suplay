@@ -53,11 +53,12 @@ export interface AiMarker {
     | "pmc"
     | "blackdiv"
     | "vsrf"
+    | "rogue"
+    | "raider"
     | "civilian"
     | "special"
     | "sniper"
     | "scav"
-    | "btr"
     | string;
   label: string;
   difficulty: string;
@@ -116,14 +117,21 @@ export interface RaidSnapshot {
   feed: FeedEvent[];
 }
 
-export interface MarkerFilters {
-  boss: boolean;
-  pmc: boolean;
-  special: boolean;
-  sniper: boolean;
-  scav: boolean;
-  dead: boolean;
-}
+export type FactionFilterKey =
+  | "boss"
+  | "pmc"
+  | "blackdiv"
+  | "vsrf"
+  | "rogue"
+  | "raider"
+  | "special"
+  | "sniper"
+  | "scav"
+  | "civilian"
+  | "btr"
+  | "dead";
+
+export type MarkerFilters = Record<FactionFilterKey, boolean>;
 
 export interface AppConfigDto {
   gameRoot: string | null;

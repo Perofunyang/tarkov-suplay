@@ -21,20 +21,37 @@ interface UseRaidTrackerOptions {
 
 const ALERT_DURATION_MS = 6000;
 
+const DEFAULT_FILTERS: MarkerFilters = {
+  boss: true,
+  pmc: true,
+  blackdiv: true,
+  vsrf: true,
+  rogue: true,
+  raider: true,
+  special: true,
+  sniper: true,
+  scav: false,
+  civilian: false,
+  btr: true,
+  dead: true,
+};
+
+const SPECIAL_SPAWN_TOAST_CATS = new Set([
+  "boss",
+  "special",
+  "blackdiv",
+  "vsrf",
+  "rogue",
+  "raider",
+]);
+
 export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
   const [loggingStatus, setLoggingStatus] = useState<LoggingStatus | null>(null);
   const [raidSnapshot, setRaidSnapshot] = useState<RaidSnapshot | null>(null);
   const [playerPosition, setPlayerPosition] = useState<PlayerPosition | null>(
     null
   );
-  const [filters, setFilters] = useState<MarkerFilters>({
-    boss: true,
-    pmc: true,
-    special: true,
-    sniper: true,
-    scav: false,
-    dead: true,
-  });
+  const [filters, setFilters] = useState<MarkerFilters>(DEFAULT_FILTERS)
   const [toastEnabled, setToastEnabled] = useState(true);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [recentDeathProfiles, setRecentDeathProfiles] = useState<string[]>([]);
@@ -97,8 +114,7 @@ export function useRaidTracker({ onMapDetected }: UseRaidTrackerOptions) {
         (ev) =>
           ev.kind === "death" ||
           ev.kind === "plan" ||
-          (ev.kind === "spawn" &&
-            (ev.category === "boss" || ev.category === "special"))
+          (ev.kind === "spawn" && SPECIAL_SPAWN_TOAST_CATS.has(ev.category))
       );
       if (popupTargets.length === 0) return;
 

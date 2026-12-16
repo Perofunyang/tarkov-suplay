@@ -133,9 +133,9 @@ pub fn special_category_and_group(role: &str) -> (&'static str, String, String) 
     } else if r == "civilian" {
         ("civilian", "civilian".to_string(), "민간인".to_string())
     } else if r == "exusec" || r == "exusecfree" {
-        ("special", "rogue".to_string(), "로그".to_string())
+        ("rogue", "rogue".to_string(), "로그".to_string())
     } else if r == "pmcbot" {
-        ("special", "raider".to_string(), "레이더".to_string())
+        ("raider", "raider".to_string(), "레이더".to_string())
     } else {
         ("special", r, korean_role_name(role))
     }
@@ -260,5 +260,7 @@ mod tests {
             ("vsrf", "vsrf".to_string(), "러시아군".to_string())
         );
         assert_eq!(canonical_special_role("exUsecFree"), "exUsec");
+        assert_eq!(special_category_and_group("exUsecFree").0, "rogue");
+        assert_eq!(special_category_and_group("pmcBot").0, "raider");
     }
 }

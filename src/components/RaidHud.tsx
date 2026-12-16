@@ -1,6 +1,11 @@
-import "./RaidHud.css";
 import { useState } from "react";
-import { MarkerFilters, RaidSnapshot, ToastNotice } from "../types/raid";
+import "./RaidHud.css";
+import {
+  FactionFilterKey,
+  MarkerFilters,
+  RaidSnapshot,
+  ToastNotice,
+} from "../types/raid";
 
 interface RaidHudProps {
   snapshot: RaidSnapshot | null;
@@ -27,7 +32,7 @@ export function RaidHud({
 
   if (!snapshot) return null;
 
-  const { bosses, counters, specialGroups, btr, feed } = snapshot;
+  const { bosses, counters, specialGroups, btr, markers, feed } = snapshot;
 
   const diffParts: { key: string; label: string; count: number }[] = [
     { key: "imp", label: "임파", count: counters.pmcImpossibleAlive },
@@ -44,6 +49,51 @@ export function RaidHud({
           b.guardAlive > 0
       )
     : bosses;
+
+  const hasCat = (cat: string) => markers.some((m) => m.category === cat);
+  const hasGroup = (gkey: string) => specialGroups.some((g) => g.key === gkey);
+
+  const dynamicFilterItems: Array<[FactionFilterKey, string]> = [];
+  if (
+    hasCat("boss") ||
+    hasCat("follower") ||
+    bosses.some((b) => b.status === "Confirmed" || b.guardAlive > 0 || b.guardDead > 0)
+  ) {
+    dynamicFilterItems.push(["boss", "보스"]);
+  }
+  if (counters.pmcAlive + counters.pmcDead > 0 || hasCat("pmc")) {
+    dynamicFilterItems.push(["pmc", "PMC"]);
+  }
+  if (hasGroup("blackdiv") || hasCat("blackdiv")) {
+    dynamicFilterItems.push(["blackdiv", "블랙 디비전"]);
+  }
+  if (hasGroup("vsrf") || hasCat("vsrf")) {
+    dynamicFilterItems.push(["vsrf", "러시아군"]);
+  }
+  if (hasGroup("rogue") || hasCat("rogue")) {
+    dynamicFilterItems.push(["rogue", "로그"]);
+  }
+  if (hasGroup("raider") || hasCat("raider")) {
+    dynamicFilterItems.push(["raider", "레이더"]);
+  }
+  if (hasCat("special")) {
+    dynamicFilterItems.push(["special", "특수AI"]);
+  }
+  if (counters.sniperAlive + counters.sniperDead > 0 || hasCat("sniper")) {
+    dynamicFilterItems.push(["sniper", "저격"]);
+  }
+  if (counters.scavAlive + counters.scavDead > 0 || hasCat("scav")) {
+    dynamicFilterItems.push(["scav", "스캐브"]);
+  }
+  if (hasGroup("civilian") || hasCat("civilian")) {
+    dynamicFilterItems.push(["civilian", "민간인"]);
+  }
+  if (btr?.currentStop) {
+    dynamicFilterItems.push(["btr", "BTR"]);
+  }
+  if (markers.some((m) => !m.alive)) {
+    dynamicFilterItems.push(["dead", "사망핀"]);
+  }
 
   return (
     <div className="raid-hud" onPointerDown={(e) => e.stopPropagation()}>
@@ -180,19 +230,10 @@ export function RaidHud({
         </div>
       )}
 
-      {!clickThrough && !compactMode && (
+      {!clickThrough && !compactMode && dynamicFilterItems.length > 0 && (
         <div className="hud-filter-row">
           <span className="filter-label">표시:</span>
-          {(
-            [
-              ["boss", "보스"],
-              ["pmc", "PMC"],
-              ["special", "특수AI"],
-              ["sniper", "저격"],
-              ["scav", "스캐브"],
-              ["dead", "사망핀"],
-            ] as [keyof MarkerFilters, string][]
-          ).map(([k, label]) => (
+          {dynamicFilterItems.map(([k, label]) => (
             <button
               key={k}
               type="button"
