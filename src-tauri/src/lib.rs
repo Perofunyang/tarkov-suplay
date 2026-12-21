@@ -1,9 +1,12 @@
 mod config;
+mod focus_watcher;
 mod logging_patcher;
 mod maps;
-mod tracker;
-mod focus_watcher;
+mod quest_log_sync;
+mod quests;
+mod quests_db;
 mod screenshot_watcher;
+mod tracker;
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -62,10 +65,17 @@ fn set_compact_height(app: AppHandle, state: State<CompactWindowState>, height: 
         let cur_w = window
             .inner_size()
             .map(|s| s.to_logical::<f64>(scale).width)
-            .unwrap_or(440.0)
+            .unwrap_or(480.0)
             .max(320.0);
         let target_h = height.clamp(84.0, 560.0);
         let _ = window.set_size(Size::Logical(LogicalSize::new(cur_w, target_h)));
+    }
+}
+
+#[tauri::command]
+fn close_app(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.close();
     }
 }
 
@@ -89,20 +99,21 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let initial_cfg = config::init_app_config(app.handle());
+            let initial_mode = initial_cfg.game_mode.clone();
             let config_arc = Arc::new(Mutex::new(initial_cfg));
             app.manage(config::GamePathState {
                 config: config_arc.clone(),
             });
 
             let player_pos_arc = Arc::new(Mutex::new(None));
-                app.manage(screenshot_watcher::PlayerTrackerState {
-                    latest_position: player_pos_arc.clone(),
-                });
-                screenshot_watcher::spawn_screenshot_watcher(
-                    app.handle().clone(),
-                    config_arc.clone(),
-                    player_pos_arc,
-                );
+            app.manage(screenshot_watcher::PlayerTrackerState {
+                latest_position: player_pos_arc.clone(),
+            });
+            screenshot_watcher::spawn_screenshot_watcher(
+                app.handle().clone(),
+                config_arc.clone(),
+                player_pos_arc,
+            );
 
             let snapshot_arc = Arc::new(Mutex::new(None));
             let rescan_arc = Arc::new(Mutex::new(false));
@@ -118,6 +129,16 @@ pub fn run() {
             );
 
             focus_watcher::spawn_focus_watcher(app.handle().clone(), click_through.clone());
+
+            let quest_db_conn = Arc::new(Mutex::new(quests_db::open_quest_db(app.handle())));
+            app.manage(quests_db::QuestDbState {
+                conn: quest_db_conn,
+            });
+
+            let cached_catalog = quests::load_cached_catalog_sync(app.handle(), &initial_mode);
+            app.manage(quests::QuestCatalogState {
+                catalog: Arc::new(Mutex::new(cached_catalog)),
+            });
 
             app.manage(CompactWindowState {
                 is_compact: compact_flag.clone(),
@@ -191,6 +212,10 @@ pub fn run() {
             maps::get_btr_stops,
             config::discover_game_paths,
             config::set_game_or_logs_dir,
+            config::get_app_config,
+            config::set_screenshots_dir,
+            config::set_auto_delete_screenshots,
+            config::set_game_mode,
             logging_patcher::get_logging_status,
             logging_patcher::apply_trace_logging,
             logging_patcher::restore_logging_config,
@@ -199,12 +224,30 @@ pub fn run() {
             tracker::rescan_logs,
             toggle_compact_mode,
             set_compact_height,
+            close_app,
             get_shortcut_warnings,
-            config::get_app_config,
-            config::set_screenshots_dir,
-            config::set_auto_delete_screenshots,
             screenshot_watcher::get_player_position,
             screenshot_watcher::clear_player_position,
+            quests::get_quest_catalog,
+            quests_db::get_quest_progress,
+            quests_db::set_player_profile,
+            quests_db::set_task_status,
+            quests_db::set_objective_done,
+            quests_db::complete_prerequisites,
+            quests_db::reset_quest_items_on_map,
+            quests_db::set_collector_item,
+            quests_db::set_hideout_level,
+            quests_db::set_prestige_level,
+            quests_db::set_prestige_condition_done,
+            quests_db::set_skill_level,
+            quests_db::reset_for_prestige,
+            quests_db::apply_imported_profile,
+            quest_log_sync::scan_quest_logs,
+            quests::open_tarkov_dev_profile,
+            quests_db::set_goal_config,
+            quests_db::set_story_step_done,
+            quests_db::restore_prestige_backup,
+            quests_db::set_task_hidden,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

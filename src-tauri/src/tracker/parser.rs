@@ -107,7 +107,10 @@ impl Matchers {
             pos_re: Regex::new(r"\bpos:\(([^)]+)\)").unwrap(),
             profile_re: Regex::new(r"\bprofileId:(\w+)").unwrap(),
             id_re: Regex::new(r"\bid:(\w+)").unwrap(),
-            local_player_re: Regex::new(r"\bPlayer id:(\d+)\s+isAI:False\b.*?\bname:(.*?)\s+Standing:").unwrap(),
+            local_player_re: Regex::new(
+                r"\bPlayer id:(\d+)\s+isAI:False\b.*?\bname:(.*?)\s+Standing:\S+(?:\s+StandingForKill:(-?[0-9.]+))?",
+            )
+            .unwrap(),
             hit_re: Regex::new(r"\bbotId:(\d+)\b.*?\sfrom:(.+?)\s*$").unwrap(),
             dispose_re: Regex::new(r"\bbot dispose:(\d+)\b").unwrap(),
             died_re: Regex::new(r"\bBotDied pos:\(([^)]+)\)").unwrap(),
@@ -291,6 +294,7 @@ impl Matchers {
                 kind = Some(EventKind::LocalPlayer);
                 id = cap[1].to_string();
                 value = cap[2].trim().to_string();
+                extra = cap.get(3).map(|m| m.as_str().to_string()).unwrap_or_default();
             }
         } else if line.contains("|aiData|bot get hit from enemy.") {
             if let Some(cap) = self.hit_re.captures(line) {

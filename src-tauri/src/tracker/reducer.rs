@@ -62,6 +62,7 @@ pub struct RaidState {
     pub btr_ready_at: Vec<NaiveDateTime>,
     pub btr_taxi_at: Vec<NaiveDateTime>,
     pub started_at: Option<NaiveDateTime>,
+    pub is_scav_raid: bool,
 }
 
 impl RaidState {
@@ -95,6 +96,7 @@ impl RaidState {
             btr_ready_at: Vec::new(),
             btr_taxi_at: Vec::new(),
             started_at: None,
+            is_scav_raid: false,
         }
     }
 
@@ -345,8 +347,11 @@ pub fn reduce_raids(events: &[LogEvent], session_dir: &str) -> ReduceOutput {
                 }
             }
             EventKind::LocalPlayer => {
-                if !cur.ended && (ev.id == "1" || local_player.is_empty()) {
+                if !cur.ended && (ev.id == "0" || ev.id == "1" || local_player.is_empty()) {
                     local_player = ev.value.clone();
+                    if let Ok(penalty) = ev.extra.parse::<f64>() {
+                        cur.is_scav_raid = penalty < 0.0;
+                    }
                 }
             }
             EventKind::Hit => {

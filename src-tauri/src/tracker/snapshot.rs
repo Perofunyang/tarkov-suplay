@@ -106,6 +106,7 @@ pub struct RaidSnapshotDto {
     pub counters: RaidCountersDto,
     pub markers: Vec<AiMarkerDto>,
     pub feed: Vec<FeedEventDto>,
+    pub is_scav_raid: bool,
 }
 
 pub fn build_snapshot(raid: &RaidState) -> (RaidSnapshotDto, String) {
@@ -430,6 +431,7 @@ pub fn build_snapshot(raid: &RaidState) -> (RaidSnapshotDto, String) {
         },
         markers,
         feed,
+        is_scav_raid: raid.is_scav_raid,
     };
 
     (snapshot, btr_key)

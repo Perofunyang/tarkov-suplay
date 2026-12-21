@@ -1,11 +1,32 @@
 import { useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
+import { CollectorPanel } from "./components/CollectorPanel";
+import { HideoutPanel } from "./components/HideoutPanel";
+import { ItemsPanel } from "./components/ItemsPanel";
 import { MapViewer } from "./components/MapViewer";
+import { PrestigePanel } from "./components/PrestigePanel";
+import { QuestPanel } from "./components/QuestPanel";
 import { RaidHud } from "./components/RaidHud";
 import { SettingsModal } from "./components/SettingsModal";
+import { StoryPanel } from "./components/StoryPanel";
+import { ENDING_SPECS } from "./data/storyEndings";
 import { useMapCatalog } from "./hooks/useMapCatalog";
 import { useOverlayWindow } from "./hooks/useOverlayWindow";
+import { useQuests } from "./hooks/useQuests";
 import { useRaidTracker } from "./hooks/useRaidTracker";
+import { EndingType } from "./types/quest";
+import { computeGoalRequirements } from "./utils/goalHelpers";
+import { buildQuestMapOverlays } from "./utils/questHelpers";
+
+type MainTab =
+  | "map"
+  | "quest"
+  | "items"
+  | "collector"
+  | "hideout"
+  | "story"
+  | "prestige";
 
 function App() {
   const {
@@ -43,6 +64,36 @@ function App() {
     toggleCompact,
   } = useOverlayWindow([raidSnapshot, toasts]);
 
+  const {
+    catalog: questCatalog,
+    progress: questProgress,
+    loading: questLoading,
+    syncingLogs,
+    error: questError,
+    notice: questNotice,
+    refreshCatalog,
+    reloadForMode,
+    saveProfile,
+    setTaskStatus,
+    toggleObjective,
+    completePrerequisites,
+    resetQuestItemsOnMap,
+    syncFromLogs,
+    setCollectorItem,
+    setHideoutLevel,
+    setPrestigeLevel,
+    setPrestigeConditionDone,
+    setSkillLevel,
+    resetForPrestige,
+    restorePrestigeBackup,
+    openTarkovDevProfile,
+    applyImportedProfile,
+    setGoalConfig,
+    toggleStoryStep,
+    setTaskHidden,
+  } = useQuests();
+
+  const [activeTab, setActiveTab] = useState<MainTab>("map");
   const [showSettings, setShowSettings] = useState(false);
 
   useEffect(() => {
@@ -50,6 +101,24 @@ function App() {
       setShowSettings(false);
     }
   }, [clickThrough, compactMode]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (showSettings) {
+        setShowSettings(false);
+      } else if (activeTab !== "map") {
+        setActiveTab("map");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showSettings, activeTab]);
+
+  const goalReqs = useMemo(
+    () => computeGoalRequirements(questCatalog, questProgress),
+    [questCatalog, questProgress]
+  );
 
   const visibleMarkers = useMemo(() => {
     if (!raidSnapshot || !currentMap) return [];
@@ -71,6 +140,32 @@ function App() {
     return playerPosition;
   }, [playerPosition, currentMap, raidSnapshot]);
 
+  const questOverlays = useMemo(
+    () =>
+      buildQuestMapOverlays(
+        questCatalog,
+        questProgress,
+        currentMap?.id ?? "",
+        goalReqs
+      ),
+    [questCatalog, questProgress, currentMap?.id, goalReqs]
+  );
+
+  const hasQuestPins =
+    questOverlays.pins.length > 0 || questOverlays.polygons.length > 0;
+
+  const isActiveScavRaid = Boolean(
+    raidSnapshot && raidSnapshot.isScavRaid && !raidSnapshot.raidEnded
+  );
+
+  const isSolidPanel = !compactMode && activeTab !== "map";
+  const maxPrestigeNum =
+    questCatalog?.prestige.reduce((m, p) => Math.max(m, p.prestigeLevel), 0) ||
+    6;
+  const nextPrestigeNum =
+    goalReqs.nextPrestigeLevel ??
+    Math.min(maxPrestigeNum, questProgress.prestigeLevel + 1);
+    
   const handleOpenSettings = async () => {
     if (compactMode) {
       await toggleCompact();
@@ -78,19 +173,23 @@ function App() {
     setShowSettings(true);
   };
 
+  const handleCloseApp = () => {
+    invoke("close_app").catch(console.error);
+  };
+
   return (
     <div
       ref={compactContainerRef}
       className={`overlay-container ${clickThrough ? "play-mode" : "edit-mode"} ${
         compactMode ? "compact-mode" : ""
-      }`}
+      } ${isSolidPanel ? "solid-panel" : ""}`}
     >
       {!clickThrough && (
-        <div className="toolbar">
+        <div className="toolbar" data-tauri-drag-region>
           <span
             className="drag-grip"
             data-tauri-drag-region
-            title="여기를 드래그하여 창 이동"
+            title="상단 바 빈 공간이나 여기를 드래그하여 창 이동"
           >
             <span>⋮⋮</span>
           </span>
@@ -124,9 +223,13 @@ function App() {
                   loggingStatus && !loggingStatus.traceReady ? "warn" : ""
                 }`}
                 onClick={handleOpenSettings}
-                title="타르코프 설치 폴더 및 상세 AI 로그(Logging.config) 설정"
+                title={
+                  loggingStatus?.traceReady
+                    ? "설정 (Trace ON)"
+                    : "타르코프 설치 폴더 및 상세 AI 로그(Logging.config) 설정"
+                }
               >
-                {loggingStatus?.traceReady ? "설정 (Trace ON)" : "설정 / Trace 켜기"}
+                설정
               </button>
 
               <button
@@ -138,49 +241,265 @@ function App() {
               </button>
             </>
           )}
+
+          <button
+            className="tool-btn close-btn"
+            onClick={handleCloseApp}
+            title="오버레이 종료 (숨기기/보이기는 Alt+H)"
+          >
+            ✕
+          </button>
         </div>
       )}
 
-      {!compactMode && (!clickThrough || shortcutWarnings.length > 0) && (
-        <div className="status-bar">
-          {shortcutWarnings.length > 0 ? (
-            <span className="warn-text">
-              단축키 충돌 ({shortcutWarnings.join(", ")})
-            </span>
-          ) : (
-            <span className={raidSnapshot?.hasAiData ? "badge-auto" : ""}>
-              {raidSnapshot ? raidSnapshot.diagnostic : `상태: ${mapSourceMode}`}
-              {raidSnapshot?.poolMapId &&
-                raidSnapshot.poolMapId !== raidSnapshot.mapId &&
-                ` · 변칙 스폰(${raidSnapshot.poolMapId})`}
-            </span>
-          )}
-          {!clickThrough && (
-            <span>
-              {loggingStatus?.logsDir
-                ? loggingStatus.traceReady
-                  ? "aiData Trace ON"
-                  : "aiData 미설정"
-                : "경로 미지정"}
-            </span>
-          )}
+      {!clickThrough && !compactMode && (
+        <div className="tab-bar" data-tauri-drag-region>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === "map" ? "active" : ""}`}
+            onClick={() => setActiveTab("map")}
+          >
+            지도
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === "quest" ? "active" : ""}`}
+            onClick={() => setActiveTab("quest")}
+          >
+            퀘스트{hasQuestPins ? ` (${questOverlays.pins.length})` : ""}
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === "items" ? "active" : ""}`}
+            onClick={() => setActiveTab("items")}
+          >
+            아이템
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === "collector" ? "active" : ""}`}
+            onClick={() => setActiveTab("collector")}
+          >
+            카파템
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === "hideout" ? "active" : ""}`}
+            onClick={() => setActiveTab("hideout")}
+          >
+            하이드아웃
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === "story" ? "active" : ""}`}
+            onClick={() => setActiveTab("story")}
+          >
+            스토리
+          </button>
+          <button
+            type="button"
+            className={`main-tab-btn ${activeTab === "prestige" ? "active" : ""}`}
+            onClick={() => setActiveTab("prestige")}
+          >
+            프레스티지
+          </button>
+          <div className="tab-bar-spacer" data-tauri-drag-region />
         </div>
       )}
 
-      <RaidHud
-        snapshot={raidSnapshot}
-        clickThrough={clickThrough}
-        compactMode={compactMode}
-        filters={filters}
-        onToggleFilter={toggleFilter}
-        toastEnabled={toastEnabled}
-        onToggleToast={toggleToast}
-        toasts={toasts}
-      />
+      {!clickThrough && !compactMode && activeTab !== "map" && (
+        <div className="goal-bar" onPointerDown={(e) => e.stopPropagation()}>
+          <span className="goal-bar-label">목표:</span>
+          <button
+            type="button"
+            className={`filter-chip ${questProgress.goals.kappa ? "on" : ""}`}
+            onClick={() =>
+              setGoalConfig({
+                ...questProgress.goals,
+                kappa: !questProgress.goals.kappa,
+              })
+            }
+          >
+            카파
+          </button>
+          <button
+            type="button"
+            className={`filter-chip ${questProgress.goals.prestige ? "on" : ""}`}
+            onClick={() =>
+              setGoalConfig({
+                ...questProgress.goals,
+                prestige: !questProgress.goals.prestige,
+              })
+            }
+          >
+            P{nextPrestigeNum}
+          </button>
+          <select
+            className="goal-ending-select"
+            value={questProgress.goals.ending}
+            onChange={(e) =>
+              setGoalConfig({
+                ...questProgress.goals,
+                ending: e.target.value as EndingType,
+              })
+            }
+          >
+            <option value="none">엔딩 없음</option>
+            {ENDING_SPECS.map((ed) => (
+              <option key={ed.id} value={ed.id}>
+                {ed.titleKo}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={!goalReqs.active}
+            className={`filter-chip goal-chip-right ${
+              questProgress.goals.filterOnly && goalReqs.active ? "on" : ""
+            }`}
+            onClick={() =>
+              setGoalConfig({
+                ...questProgress.goals,
+                filterOnly: !questProgress.goals.filterOnly,
+              })
+            }
+            title="체크한 목표(카파/프레스티지/엔딩)에 필요한 퀘스트·아이템·시설·핀만 표시합니다"
+          >
+            목표만
+          </button>
+        </div>
+      )}
+
+      {!compactMode &&
+        (shortcutWarnings.length > 0 ||
+          (activeTab === "map" && !clickThrough)) && (
+          <div className="status-bar">
+            {shortcutWarnings.length > 0 ? (
+              <span className="warn-text">
+                단축키 충돌 ({shortcutWarnings.join(", ")})
+              </span>
+            ) : (
+              <span className={raidSnapshot?.hasAiData ? "badge-auto" : ""}>
+                {raidSnapshot
+                  ? raidSnapshot.diagnostic
+                  : `상태: ${mapSourceMode}`}
+                {raidSnapshot?.poolMapId &&
+                  raidSnapshot.poolMapId !== raidSnapshot.mapId &&
+                  ` · 변칙 스폰(${raidSnapshot.poolMapId})`}
+                {isActiveScavRaid && " · 스캐브 (퀘스트 숨김)"}
+              </span>
+            )}
+            {!clickThrough && (
+              <span>
+                {loggingStatus?.logsDir
+                  ? loggingStatus.traceReady
+                    ? "aiData Trace ON"
+                    : "aiData 미설정"
+                  : "경로 미지정"}
+              </span>
+            )}
+          </div>
+        )}
+
+      {(compactMode || activeTab === "map") && (
+        <RaidHud
+          snapshot={raidSnapshot}
+          hasQuestPins={!isActiveScavRaid && hasQuestPins}
+          clickThrough={clickThrough}
+          compactMode={compactMode}
+          filters={filters}
+          onToggleFilter={toggleFilter}
+          toastEnabled={toastEnabled}
+          onToggleToast={toggleToast}
+          toasts={toasts}
+        />
+      )}
+
+      {!compactMode && activeTab === "quest" && (
+        <QuestPanel
+          maps={maps}
+          currentMap={currentMap}
+          clickThrough={clickThrough}
+          catalog={questCatalog}
+          progress={questProgress}
+          goalReqs={goalReqs}
+          loading={questLoading}
+          syncingLogs={syncingLogs}
+          error={questError}
+          notice={questNotice}
+          onRefreshCatalog={refreshCatalog}
+          onSyncFromLogs={syncFromLogs}
+          onSaveProfile={saveProfile}
+          onSetTaskStatus={setTaskStatus}
+          onToggleObjective={toggleObjective}
+          onCompletePrerequisites={completePrerequisites}
+          onResetQuestItemsOnMap={resetQuestItemsOnMap}
+          onSetTaskHidden={setTaskHidden}
+        />
+      )}
+
+      {!compactMode && activeTab === "items" && (
+        <ItemsPanel
+          catalog={questCatalog}
+          progress={questProgress}
+          goalReqs={goalReqs}
+          error={questError}
+        />
+      )}
+
+      {!compactMode && activeTab === "collector" && (
+        <CollectorPanel
+          catalog={questCatalog}
+          progress={questProgress}
+          clickThrough={clickThrough}
+          error={questError}
+          onToggleItem={setCollectorItem}
+        />
+      )}
+
+      {!compactMode && activeTab === "hideout" && (
+        <HideoutPanel
+          catalog={questCatalog}
+          progress={questProgress}
+          goalReqs={goalReqs}
+          clickThrough={clickThrough}
+          error={questError}
+          onSetHideoutLevel={setHideoutLevel}
+        />
+      )}
+
+      {!compactMode && activeTab === "story" && (
+        <StoryPanel
+          maps={maps}
+          progress={questProgress}
+          goalReqs={goalReqs}
+          clickThrough={clickThrough}
+          error={questError}
+          onSetGoalConfig={setGoalConfig}
+          onToggleStoryStep={toggleStoryStep}
+        />
+      )}
+
+      {!compactMode && activeTab === "prestige" && (
+        <PrestigePanel
+          catalog={questCatalog}
+          progress={questProgress}
+          clickThrough={clickThrough}
+          error={questError}
+          notice={questNotice}
+          onSetPrestigeLevel={setPrestigeLevel}
+          onToggleCondition={setPrestigeConditionDone}
+          onSetSkillLevel={setSkillLevel}
+          onOpenProfilePage={openTarkovDevProfile}
+          onApplyImportedProfile={applyImportedProfile}
+          onResetForPrestige={() => resetForPrestige()}
+          onRestorePrestigeBackup={restorePrestigeBackup}
+        />
+      )}
 
       <div
         style={{
-          display: compactMode ? "none" : "flex",
+          display: compactMode || activeTab !== "map" ? "none" : "flex",
           flex: 1,
           minHeight: 0,
           flexDirection: "column",
@@ -197,6 +516,8 @@ function App() {
           playerPosition={compactMode ? null : visiblePlayerPosition}
           btr={compactMode ? null : (raidSnapshot?.btr ?? null)}
           btrStops={currentBtrStops}
+          questPins={compactMode || isActiveScavRaid ? [] : questOverlays.pins}
+          questPolygons={compactMode || isActiveScavRaid ? [] : questOverlays.polygons}
           filters={filters}
           toasts={compactMode ? [] : toasts}
         />
@@ -209,6 +530,7 @@ function App() {
             refreshLoggingStatus();
             rescanLogs();
           }}
+          onGameModeChanged={reloadForMode}
         />
       )}
     </div>

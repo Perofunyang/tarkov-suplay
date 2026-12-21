@@ -115,6 +115,7 @@ export interface RaidSnapshot {
   counters: RaidCounters;
   markers: AiMarker[];
   feed: FeedEvent[];
+  isScavRaid: boolean;
 }
 
 export type FactionFilterKey =
@@ -129,7 +130,8 @@ export type FactionFilterKey =
   | "scav"
   | "civilian"
   | "btr"
-  | "dead";
+  | "dead"
+  | "quest";
 
 export type MarkerFilters = Record<FactionFilterKey, boolean>;
 
@@ -138,6 +140,7 @@ export interface AppConfigDto {
   logsDir: string | null;
   screenshotsDir: string | null;
   autoDeleteScreenshots: boolean;
+  gameMode: "pve" | "regular";
 }
 
 export interface PlayerPosition {

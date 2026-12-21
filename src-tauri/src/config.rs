@@ -7,13 +7,38 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
 
-#[derive(Serialize, Deserialize, Default, Clone)]
+fn default_game_mode() -> String {
+    "pve".to_string()
+}
+
+pub fn normalize_game_mode(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "pvp" | "regular" => "regular".to_string(),
+        _ => "pve".to_string(),
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct AppConfig {
     pub game_root: Option<String>,
     pub logs_dir: Option<String>,
     pub screenshots_dir: Option<String>,
     pub auto_delete_screenshots: bool,
+    #[serde(default = "default_game_mode")]
+    pub game_mode: String, // "pve" | "regular"
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            game_root: None,
+            logs_dir: None,
+            screenshots_dir: None,
+            auto_delete_screenshots: false,
+            game_mode: default_game_mode(),
+        }
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -23,6 +48,7 @@ pub struct AppConfigDto {
     pub logs_dir: Option<String>,
     pub screenshots_dir: Option<String>,
     pub auto_delete_screenshots: bool,
+    pub game_mode: String,
 }
 
 impl From<&AppConfig> for AppConfigDto {
@@ -32,12 +58,21 @@ impl From<&AppConfig> for AppConfigDto {
             logs_dir: c.logs_dir.clone(),
             screenshots_dir: c.screenshots_dir.clone(),
             auto_delete_screenshots: c.auto_delete_screenshots,
+            game_mode: normalize_game_mode(&c.game_mode),
         }
     }
 }
 
 pub struct GamePathState {
     pub config: Arc<Mutex<AppConfig>>,
+}
+
+pub fn current_game_mode(state: &GamePathState) -> String {
+    state
+        .config
+        .lock()
+        .map(|g| normalize_game_mode(&g.game_mode))
+        .unwrap_or_else(|_| default_game_mode())
 }
 
 fn config_file_path(app: &AppHandle) -> Option<PathBuf> {
@@ -250,6 +285,11 @@ pub fn init_app_config(app: &AppHandle) -> AppConfig {
         && let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&text)
     {
         let mut updated = false;
+        let norm_mode = normalize_game_mode(&cfg.game_mode);
+        if cfg.game_mode != norm_mode {
+            cfg.game_mode = norm_mode;
+            updated = true;
+        }
         if cfg.game_root.is_none()
             && let Some(logs) = &cfg.logs_dir
         {
@@ -293,6 +333,7 @@ pub fn init_app_config(app: &AppHandle) -> AppConfig {
         logs_dir: logs,
         screenshots_dir: discover_screenshots_dir(),
         auto_delete_screenshots: false,
+        game_mode: default_game_mode(),
     };
     save_app_config(app, &cfg);
     cfg
@@ -372,6 +413,22 @@ pub fn set_auto_delete_screenshots(
 ) -> AppConfigDto {
     let mut next_cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
     next_cfg.auto_delete_screenshots = enabled;
+
+    if let Ok(mut g) = state.config.lock() {
+        *g = next_cfg.clone();
+    }
+    save_app_config(&app, &next_cfg);
+    AppConfigDto::from(&next_cfg)
+}
+
+#[tauri::command]
+pub fn set_game_mode(
+    app: AppHandle,
+    state: State<GamePathState>,
+    mode: String,
+) -> AppConfigDto {
+    let mut next_cfg = state.config.lock().map(|g| g.clone()).unwrap_or_default();
+    next_cfg.game_mode = normalize_game_mode(&mode);
 
     if let Ok(mut g) = state.config.lock() {
         *g = next_cfg.clone();

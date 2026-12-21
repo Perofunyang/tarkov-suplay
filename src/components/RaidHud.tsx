@@ -16,10 +16,12 @@ interface RaidHudProps {
   toastEnabled: boolean;
   onToggleToast: () => void;
   toasts: ToastNotice[];
+  hasQuestPins: boolean;
 }
 
 export function RaidHud({
   snapshot,
+  hasQuestPins,
   clickThrough,
   compactMode,
   filters,
@@ -30,7 +32,23 @@ export function RaidHud({
 }: RaidHudProps) {
   const [showFeed, setShowFeed] = useState(false);
 
-  if (!snapshot) return null;
+  if (!snapshot) {
+    if (!hasQuestPins || clickThrough || compactMode) return null;
+    return (
+      <div className="raid-hud" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="hud-filter-row">
+          <span className="filter-label">표시:</span>
+          <button
+            type="button"
+            className={`filter-chip ${filters.quest ? "on" : ""}`}
+            onClick={() => onToggleFilter("quest")}
+          >
+            퀘스트
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const { bosses, counters, specialGroups, btr, markers, feed } = snapshot;
 
@@ -93,6 +111,9 @@ export function RaidHud({
   }
   if (markers.some((m) => !m.alive)) {
     dynamicFilterItems.push(["dead", "사망핀"]);
+  }
+  if (hasQuestPins) {
+    dynamicFilterItems.push(["quest", "퀘스트"]);
   }
 
   return (

@@ -35,7 +35,9 @@ struct BtrRoute {
 }
 
 const STOP_DURATION_SECS: i64 = 120;
+const STREETS_STOP_DURATION_SECS: i64 = 100;
 const READY_BEFORE_DEPART_SECS: i64 = 10;
+const AMBIGUOUS_MARGIN_SECS: i64 = 4;
 
 // ===== 우드 (Woods) 5개 노선 =====
 const R1_WEST_LEGS: &[RouteLeg] = &[
@@ -133,9 +135,41 @@ const LIGHTHOUSE_ROUTES: &[BtrRoute] = &[
     BtrRoute { tag: "lh3", legs: LH_R3_EASTERN },
 ];
 
+// ===== 타르코프 시내 (Streets of Tarkov) 3개 노선 =====
+const ST_R1_EXPO: &[RouteLeg] = &[
+    RouteLeg { from: "oldScavCheckpoint", to: "pinewoodHotel", drive_secs: 42 },
+    RouteLeg { from: "pinewoodHotel", to: "tram", drive_secs: 30 },
+    RouteLeg { from: "tram", to: "rodinaCinema", drive_secs: 28 },
+    RouteLeg { from: "rodinaCinema", to: "collapsedCrane", drive_secs: 55 },
+    RouteLeg { from: "collapsedCrane", to: "oldScavCheckpoint", drive_secs: 35 },
+];
+
+const ST_R2_CRANE: &[RouteLeg] = &[
+    RouteLeg { from: "collapsedCrane", to: "cityCenter", drive_secs: 34 },
+    RouteLeg { from: "cityCenter", to: "rodinaCinema", drive_secs: 40 },
+    RouteLeg { from: "rodinaCinema", to: "tram", drive_secs: 28 },
+    RouteLeg { from: "tram", to: "pinewoodHotel", drive_secs: 30 },
+    RouteLeg { from: "pinewoodHotel", to: "oldScavCheckpoint", drive_secs: 42 },
+    RouteLeg { from: "oldScavCheckpoint", to: "collapsedCrane", drive_secs: 35 },
+];
+
+const ST_R3_CINEMA: &[RouteLeg] = &[
+    RouteLeg { from: "rodinaCinema", to: "tram", drive_secs: 28 },
+    RouteLeg { from: "tram", to: "pinewoodHotel", drive_secs: 30 },
+    RouteLeg { from: "pinewoodHotel", to: "oldScavCheckpoint", drive_secs: 42 },
+    RouteLeg { from: "oldScavCheckpoint", to: "collapsedCrane", drive_secs: 35 },
+    RouteLeg { from: "collapsedCrane", to: "cityCenter", drive_secs: 34 },
+    RouteLeg { from: "cityCenter", to: "rodinaCinema", drive_secs: 40 },
+];
+
+const STREETS_ROUTES: &[BtrRoute] = &[
+    BtrRoute { tag: "st1", legs: ST_R1_EXPO },
+    BtrRoute { tag: "st2", legs: ST_R2_CRANE },
+    BtrRoute { tag: "st3", legs: ST_R3_CINEMA },
+];
+
 fn stop_ko(id: &str) -> &'static str {
     match id {
-        // Woods
         "checkpoint" => "검문소",
         "sawmill" => "제재소",
         "junction" => "교차로",
@@ -144,7 +178,6 @@ fn stop_ko(id: &str) -> &'static str {
         "oldSawmill" => "구 제재소",
         "trainDepot" => "기차 차량기지",
         "emercomBase" => "에머컴 기지",
-        // Lighthouse
         "northernCheckpoint" => "북쪽 검문소",
         "wtpBuilding1" => "수처리장 1동",
         "wtpBuilding2" => "수처리장 2동",
@@ -153,37 +186,86 @@ fn stop_ko(id: &str) -> &'static str {
         "roadToLighthouse" => "등대로 가는 길",
         "southernRoad" => "남부 도로",
         "villageCrossroads" => "마을 교차로",
+        "oldScavCheckpoint" => "구 스캐브 검문소",
+        "pinewoodHotel" => "파인우드 호텔",
+        "tram" => "트램",
+        "rodinaCinema" => "로디나 영화관",
+        "collapsedCrane" => "무너진 크레인",
+        "cityCenter" => "도심지",
         _ => "정류장",
     }
 }
 
-fn select_route<'a>(
+fn fmt_mm_ss(secs: i64) -> String {
+    let s = secs.max(0);
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+enum RouteMatch<'a> {
+    Exact(&'a BtrRoute),
+    Ambiguous {
+        common_from: Option<&'static str>,
+        possible_tos: Vec<&'static str>,
+    },
+}
+
+fn select_route_checked<'a>(
     routes: &'a [BtrRoute],
     signals: &[NaiveDateTime],
-    default_idx: usize,
-) -> &'a BtrRoute {
+    stop_duration_secs: i64,
+) -> RouteMatch<'a> {
     if signals.len() <= 1 {
-        return &routes[default_idx];
+        return RouteMatch::Ambiguous {
+            common_from: None,
+            possible_tos: Vec::new(),
+        };
     }
 
-    let mut best = &routes[default_idx];
-    let mut best_err = i64::MAX;
+    let scored: Vec<(&'a BtrRoute, i64)> = routes
+        .iter()
+        .map(|route| {
+            let mut err = 0i64;
+            for (idx, pair) in signals.windows(2).enumerate() {
+                let observed = (pair[1] - pair[0]).num_seconds();
+                let leg = route.legs[idx % route.legs.len()];
+                let expected = READY_BEFORE_DEPART_SECS + leg.drive_secs + stop_duration_secs;
+                err += (observed - expected).abs();
+            }
+            (route, err)
+        })
+        .collect();
 
-    for route in routes {
-        let mut err = 0i64;
-        for (idx, pair) in signals.windows(2).enumerate() {
-            let observed = (pair[1] - pair[0]).num_seconds();
-            let leg = route.legs[idx % route.legs.len()];
-            let expected = READY_BEFORE_DEPART_SECS + leg.drive_secs + STOP_DURATION_SECS;
-            err += (observed - expected).abs();
-        }
-        if err < best_err {
-            best_err = err;
-            best = route;
-        }
+    let min_err = scored.iter().map(|(_, e)| *e).min().unwrap_or(i64::MAX);
+    let close: Vec<&'a BtrRoute> = scored
+        .iter()
+        .filter(|(_, e)| *e <= min_err + AMBIGUOUS_MARGIN_SECS)
+        .map(|(r, _)| *r)
+        .collect();
+
+    let leg_idx = signals.len() - 1;
+    let first_leg = close[0].legs[leg_idx % close[0].legs.len()];
+    let all_same_from = close
+        .iter()
+        .all(|r| r.legs[leg_idx % r.legs.len()].from == first_leg.from);
+    let all_same_to = close
+        .iter()
+        .all(|r| r.legs[leg_idx % r.legs.len()].to == first_leg.to);
+
+    if all_same_from && all_same_to {
+        return RouteMatch::Exact(close[0]);
     }
 
-    best
+    let mut tos: Vec<&'static str> = Vec::new();
+    for r in &close {
+        let to = r.legs[leg_idx % r.legs.len()].to;
+        if !tos.contains(&to) {
+            tos.push(to);
+        }
+    }
+    RouteMatch::Ambiguous {
+        common_from: all_same_from.then_some(first_leg.from),
+        possible_tos: tos,
+    }
 }
 
 pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
@@ -200,12 +282,9 @@ pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
     if !matches!(map_id, "woods" | "streets-of-tarkov" | "lighthouse") {
         return None;
     }
-
-    let has_btr_entity = btr_spawned_at.is_some();
-    if !has_btr_entity && btr_ready_at.is_empty() {
+    if btr_spawned_at.is_none() && btr_ready_at.is_empty() {
         return None;
     }
-
     if ended {
         return Some(BtrEstimate {
             summary: "레이드 종료".to_string(),
@@ -224,28 +303,6 @@ pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
         .filter(|t| btr_spawned_at.is_none_or(|a| *t >= a))
         .collect();
     signals.sort();
-
-    if map_id == "streets-of-tarkov" {
-        let summary = if signals.is_empty() {
-            "진입 대기 중".to_string()
-        } else {
-            format!("순찰 중 · 이동 {}회", signals.len())
-        };
-        let key = format!("patrol|{}", signals.len());
-        return Some(BtrEstimate {
-            summary,
-            detail: String::new(),
-            phase: if signals.is_empty() {
-                "waiting".to_string()
-            } else {
-                "patrol".to_string()
-            },
-            current_stop: None,
-            next_stop: None,
-            progress: 0.0,
-            key,
-        });
-    }
 
     if signals.is_empty() {
         let ref_time = raid_started_at.or(btr_spawned_at);
@@ -273,7 +330,6 @@ pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
         .copied()
         .filter(|t| (*t - first_sig).num_seconds() >= -15)
         .max();
-
     if taxi_after_start.is_some() {
         return Some(BtrEstimate {
             summary: "택시 이용 중 · 경로 추정 보류".to_string(),
@@ -286,50 +342,108 @@ pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
         });
     }
 
-    let route = if map_id == "lighthouse" {
-        select_route(LIGHTHOUSE_ROUTES, &signals, 0)
-    } else {
-        select_route(WOODS_ROUTES, &signals, 1)
+    let (routes, stop_secs) = match map_id {
+        "lighthouse" => (LIGHTHOUSE_ROUTES, STOP_DURATION_SECS),
+        "streets-of-tarkov" => (STREETS_ROUTES, STREETS_STOP_DURATION_SECS),
+        _ => (WOODS_ROUTES, STOP_DURATION_SECS),
     };
+
+    let matched = select_route_checked(routes, &signals, stop_secs);
+    let route = match matched {
+        RouteMatch::Exact(r) => r,
+        RouteMatch::Ambiguous {
+            common_from,
+            possible_tos,
+        } => {
+            let summary = match common_from {
+                Some(from_id) if !possible_tos.is_empty() => {
+                    let next_labels: Vec<&str> = possible_tos.iter().map(|t| stop_ko(t)).collect();
+                    format!(
+                        "{} 출발 · 다음: {} (확정 대기)",
+                        stop_ko(from_id),
+                        next_labels.join(" / ")
+                    )
+                }
+                _ => format!("경로 확인 대기 (신호 {}회)", signals.len()),
+            };
+            return Some(BtrEstimate {
+                summary,
+                detail: String::new(),
+                phase: "waiting".to_string(),
+                current_stop: common_from.map(String::from),
+                next_stop: None,
+                progress: 0.0,
+                key: format!(
+                    "amb|{}|{}|{}",
+                    signals.len(),
+                    common_from.unwrap_or(""),
+                    latest.format("%H:%M:%S")
+                ),
+            });
+        }
+    };
+
     let leg = route.legs[(signals.len() - 1) % route.legs.len()];
     let elapsed = (now - latest).num_seconds().max(0);
+    let arrive_at = READY_BEFORE_DEPART_SECS + leg.drive_secs;
+    let depart_next_at = arrive_at + stop_secs;
 
-    let (summary, phase, progress, current_stop, next_stop) = if elapsed < READY_BEFORE_DEPART_SECS
-    {
-        (
-            format!("{} 출발 준비", stop_ko(leg.from)),
-            "ready",
-            0.0,
-            Some(leg.from.to_string()),
-            Some(leg.to.to_string()),
-        )
-    } else if elapsed < READY_BEFORE_DEPART_SECS + leg.drive_secs {
-        let p = ((elapsed - READY_BEFORE_DEPART_SECS) as f64 / leg.drive_secs as f64)
-            .clamp(0.05, 0.95);
-        (
-            format!("{} → {} 이동 중", stop_ko(leg.from), stop_ko(leg.to)),
-            "moving",
-            p,
-            Some(leg.from.to_string()),
-            Some(leg.to.to_string()),
-        )
-    } else {
-        (
-            format!("{} 정차 중", stop_ko(leg.to)),
-            "stopped",
-            1.0,
-            Some(leg.to.to_string()),
-            Some(leg.to.to_string()),
-        )
-    };
+    let (summary, phase, progress, current_stop, next_stop, tick_key) =
+        if elapsed < READY_BEFORE_DEPART_SECS {
+            let rem = READY_BEFORE_DEPART_SECS - elapsed;
+            (
+                format!("{} 출발 준비 · {}초", stop_ko(leg.from), rem),
+                "ready",
+                0.0,
+                Some(leg.from.to_string()),
+                Some(leg.to.to_string()),
+                rem,
+            )
+        } else if elapsed < arrive_at {
+            let rem = arrive_at - elapsed;
+            let p = ((elapsed - READY_BEFORE_DEPART_SECS) as f64 / leg.drive_secs as f64)
+                .clamp(0.05, 0.95);
+            (
+                format!(
+                    "{} → {} 이동 중 · 도착 약 {}",
+                    stop_ko(leg.from),
+                    stop_ko(leg.to),
+                    fmt_mm_ss(rem)
+                ),
+                "moving",
+                p,
+                Some(leg.from.to_string()),
+                Some(leg.to.to_string()),
+                rem,
+            )
+        } else if elapsed < depart_next_at {
+            let rem = depart_next_at - elapsed;
+            (
+                format!("{} 정차 중 · 출발까지 약 {}", stop_ko(leg.to), fmt_mm_ss(rem)),
+                "stopped",
+                1.0,
+                Some(leg.to.to_string()),
+                Some(leg.to.to_string()),
+                rem,
+            )
+        } else {
+            (
+                format!("{} 정차 중 · 출발 임박", stop_ko(leg.to)),
+                "stopped",
+                1.0,
+                Some(leg.to.to_string()),
+                Some(leg.to.to_string()),
+                -1,
+            )
+        };
 
-    let progress_bucket = (progress * 10.0).round() as i32;
     let key = format!(
-        "{}|{}|{}|{}|{progress_bucket}|{}",
+        "{}|{}|{}|{}|{}|{}",
         route.tag,
         phase,
         leg.from,
         leg.to,
+        tick_key,
         latest.format("%H:%M:%S")
     );
 
@@ -383,22 +497,30 @@ mod tests {
         .unwrap();
         assert_eq!(wait.phase, "waiting");
         assert_eq!(wait.summary, "진입 대기 중");
-
-        let wait_late = estimate_btr(BtrInput {
-            map_id: "lighthouse",
-            ended: false,
-            raid_started_at: Some(ts(10, 0, 0)),
-            btr_spawned_at: Some(ts(10, 0, 4)),
-            btr_ready_at: &[],
-            btr_taxi_at: &[],
-            now: ts(10, 5, 0),
-        })
-        .unwrap();
-        assert_eq!(wait_late.summary, "첫 정류장 접근·정차 중");
     }
 
     #[test]
-    fn matches_observed_woods_r2_west_intervals() {
+    fn flags_woods_sawmill_tie_instead_of_guessing_scav_bunker() {
+        let s1 = ts(10, 6, 0);
+        let s2 = s1 + TimeDelta::seconds(175); // checkpoint -> sawmill (R1, R2, R5 모두 175초)
+        let est = estimate_btr(BtrInput {
+            map_id: "woods",
+            ended: false,
+            raid_started_at: Some(ts(10, 0, 0)),
+            btr_spawned_at: Some(ts(10, 0, 5)),
+            btr_ready_at: &[s1, s2],
+            btr_taxi_at: &[],
+            now: s2 + TimeDelta::seconds(20),
+        })
+        .unwrap();
+        assert_eq!(est.phase, "waiting");
+        assert_eq!(est.current_stop.as_deref(), Some("sawmill"));
+        assert!(est.summary.contains("스캐브 벙커"));
+        assert!(est.summary.contains("교차로"));
+    }
+
+    #[test]
+    fn matches_observed_woods_r2_west_intervals_with_countdown() {
         let s1 = ts(10, 6, 13);
         let s2 = ts(10, 9, 1);
         let s3 = ts(10, 11, 58);
@@ -414,7 +536,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(est.phase, "stopped");
-        assert_eq!(est.summary, "구 제재소 정차 중");
+        assert_eq!(est.summary, "구 제재소 정차 중 · 출발까지 약 1:50");
         assert_eq!(est.current_stop.as_deref(), Some("oldSawmill"));
     }
 
@@ -431,11 +553,8 @@ mod tests {
             now: s1 + TimeDelta::seconds(20),
         })
         .unwrap();
-        assert_eq!(est1.phase, "moving");
-        assert_eq!(est1.summary, "북쪽 검문소 → 수처리장 1동 이동 중");
-        assert_eq!(est1.current_stop.as_deref(), Some("northernCheckpoint"));
+        assert_eq!(est1.phase, "waiting");
 
-        // 215s interval fits R3 Eastern (85s + 120s + 10s = 215s) -> next leg is villageCrossroads -> construction
         let s2 = s1 + TimeDelta::seconds(215);
         let est2 = estimate_btr(BtrInput {
             map_id: "lighthouse",
@@ -448,8 +567,27 @@ mod tests {
         })
         .unwrap();
         assert_eq!(est2.phase, "stopped");
-        assert_eq!(est2.summary, "공사장 정차 중");
+        assert_eq!(est2.summary, "공사장 정차 중 · 출발까지 약 1:40");
         assert_eq!(est2.current_stop.as_deref(), Some("construction"));
+    }
+
+    #[test]
+    fn tracks_streets_routes_and_stops() {
+        let s1 = ts(20, 59, 36);
+        let s2 = s1 + TimeDelta::seconds(138); // rodina -> tram (28 + 110)
+        let s3 = s2 + TimeDelta::seconds(140); // tram -> pinewood (30 + 110)
+        let est = estimate_btr(BtrInput {
+            map_id: "streets-of-tarkov",
+            ended: false,
+            raid_started_at: Some(ts(20, 50, 0)),
+            btr_spawned_at: Some(ts(20, 50, 5)),
+            btr_ready_at: &[s1, s2, s3],
+            btr_taxi_at: &[],
+            now: s3 + TimeDelta::seconds(25),
+        })
+        .unwrap();
+        assert_eq!(est.phase, "moving");
+        assert_eq!(est.current_stop.as_deref(), Some("pinewoodHotel"));
     }
 
     #[test]

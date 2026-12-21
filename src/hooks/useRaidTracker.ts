@@ -34,6 +34,7 @@ const DEFAULT_FILTERS: MarkerFilters = {
   civilian: false,
   btr: true,
   dead: true,
+  quest: true,
 };
 
 const SPECIAL_SPAWN_TOAST_CATS = new Set([

@@ -509,3 +509,63 @@
   background: #10b981;
   border: 2px solid #ffffff;
 }
+
+/* ===== Quest Pins ===== */
+.quest-pin-wrapper {
+  background: transparent;
+  border: none;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+}
+
+.quest-pin-dot {
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #f59e0b;
+  border: 2px solid #fef08a;
+  box-shadow: 0 0 0 1px #0f172a, 0 0 6px rgba(245, 158, 11, 0.75);
+}
+
+.quest-pin-dot.kind-item {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  background: #facc15;
+  border: 1.5px solid #78350f;
+}
+
+.quest-pin-dot.kind-extract {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #14b8a6;
+  border: 2px solid #fef08a;
+  box-shadow: 0 0 0 1px #0f172a, 0 0 6px rgba(20, 184, 166, 0.75);
+}
+
+.leaflet-tooltip {
+  width: max-content;
+  max-width: 220px;
+  white-space: normal !important;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  font-size: 11px;
+  line-height: 1.35;
+  padding: 5px 8px;
+  background: rgba(15, 20, 30, 0.94);
+  color: #f1f5f9;
+  border: 1px solid rgba(212, 168, 83, 0.65);
+  border-radius: 5px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+}
+.leaflet-tooltip::before {
+  display: none;
+}
+.leaflet-tooltip-top::before { border-top-color: rgba(212, 168, 83, 0.65); }
+.leaflet-tooltip-bottom::before { border-bottom-color: rgba(212, 168, 83, 0.65); }
+.leaflet-tooltip-left::before { border-left-color: rgba(212, 168, 83, 0.65); }
+.leaflet-tooltip-right::before { border-right-color: rgba(212, 168, 83, 0.65); }

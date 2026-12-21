@@ -2,14 +2,20 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import "./SettingsModal.css";
+import { GameMode } from "../types/quest";
 import { AppConfigDto, LoggingStatus } from "../types/raid";
 
 interface SettingsModalProps {
   onClose: () => void;
   onConfigChanged: () => void;
+  onGameModeChanged: () => void;
 }
 
-export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) {
+export function SettingsModal({
+  onClose,
+  onConfigChanged,
+  onGameModeChanged,
+}: SettingsModalProps) {
   const [status, setStatus] = useState<LoggingStatus | null>(null);
   const [appConfig, setAppConfig] = useState<AppConfigDto | null>(null);
   const [discovered, setDiscovered] = useState<string[]>([]);
@@ -90,6 +96,21 @@ export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) 
     }
   };
 
+  const handleSetGameMode = async (mode: GameMode) => {
+    try {
+      const cfg = await invoke<AppConfigDto>("set_game_mode", { mode });
+      setAppConfig(cfg);
+      setIsError(false);
+      setMessage(
+        `게임 모드를 ${mode === "pve" ? "PvE" : "PvP"}(으)로 전환했습니다. (진행도 별도 보관)`
+      );
+      onGameModeChanged();
+    } catch (err) {
+      setIsError(true);
+      setMessage(String(err));
+    }
+  };
+
   const handlePickCandidate = async (path: string) => {
     try {
       await invoke("set_game_or_logs_dir", { path });
@@ -120,17 +141,42 @@ export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) 
     }
   };
 
+  const curMode: GameMode = appConfig?.gameMode === "regular" ? "regular" : "pve";
+
   return (
     <div className="modal-backdrop" onPointerDown={(e) => e.stopPropagation()}>
       <div className="modal-card">
         <div className="modal-header">
-          <span>게임 연결 · 상세 로그 설정 (PvE)</span>
+          <span>설정 · 게임 연결</span>
           <button type="button" className="modal-close" onClick={onClose}>
             ✕
           </button>
         </div>
 
         <div className="modal-body">
+          <div className="setting-section">
+            <div className="setting-label">게임 모드 (PvE / PvP)</div>
+            <div className="setting-actions">
+              <button
+                type="button"
+                className={`tool-btn ${curMode === "pve" ? "primary" : ""}`}
+                onClick={() => handleSetGameMode("pve")}
+              >
+                PvE (기본)
+              </button>
+              <button
+                type="button"
+                className={`tool-btn ${curMode === "regular" ? "primary" : ""}`}
+                onClick={() => handleSetGameMode("regular")}
+              >
+                PvP
+              </button>
+            </div>
+            <div className="setting-hint">
+              모드별로 퀘스트/카파템/하이드아웃/프레스티지 진행도가 DB에 따로 저장됩니다.
+            </div>
+          </div>
+
           <div className="setting-section">
             <div className="setting-label">타르코프 설치 폴더</div>
             <div className="setting-path">
@@ -188,11 +234,9 @@ export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) 
                 </strong>
               </span>
             </div>
-
             <div className="setting-hint">
-              ※ 보스/스캐브 좌표·사망 로그를 받으려면 게임을 끈 상태에서 상세 로그를 적용한 뒤 게임을 실행해야 합니다. BSG 런처 업데이트나 무결성 검사 전에는 [원본 복구]를 눌러 주세요.
+              ※ 보스/스캐브 좌표·사망 로그를 받으려면 게임을 끈 상태에서 상세 로그를 적용한 뒤 실행해야 합니다. BSG 런처 업데이트 전에는 [원본 복구]를 눌러 주세요.
             </div>
-
             <div className="setting-actions">
               <button
                 type="button"
@@ -257,7 +301,7 @@ export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) 
           </div>
 
           <div className="setting-section">
-            <div className="setting-label">단축키 및 자동 전환</div>
+            <div className="setting-label">단축키</div>
             <div className="shortcut-list">
               <div className="shortcut-row">
                 <kbd>Alt + O</kbd>
@@ -269,11 +313,12 @@ export function SettingsModal({ onClose, onConfigChanged }: SettingsModalProps) 
               </div>
               <div className="shortcut-row">
                 <kbd>Alt + M</kbd>
-                <span>간소화 모드(지도 접기) 전환</span>
+                <span>간소화 모드 전환</span>
               </div>
-            </div>
-            <div className="setting-hint">
-              타르코프 ↔ 오버레이 창으로 초점이 이동하면 자동으로 플레이/편집 모드가 전환됩니다. (창 이동은 툴바 왼쪽 ⋮⋮ 드래그)
+              <div className="shortcut-row">
+                <kbd>Esc</kbd>
+                <span>설정 창 닫기 / 지도 탭 복귀</span>
+              </div>
             </div>
           </div>
 

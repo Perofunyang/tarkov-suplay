@@ -3,6 +3,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "./MapViewer.css";
 import { BtrStop, MapConfig } from "../types/map";
+import { QuestPinItem, QuestPolygonItem } from "../types/quest";
 import {
   AiMarker,
   BtrStatus,
@@ -48,12 +49,22 @@ interface MapViewerProps {
   playerPosition: PlayerPosition | null;
   btr: BtrStatus | null;
   btrStops: BtrStop[];
+  questPins: QuestPinItem[];
+  questPolygons: QuestPolygonItem[];
   filters: MarkerFilters;
   toasts: ToastNotice[];
 }
 
 function normalizeBtrStopKey(name: string): string {
   const s = name.toLowerCase();
+  // Streets of Tarkov
+  if (s.includes("old") && s.includes("scav")) return "oldScavCheckpoint";
+  if (s.includes("pinewood")) return "pinewoodHotel";
+  if (s.includes("tram")) return "tram";
+  if (s.includes("rodina") || s.includes("cinema")) return "rodinaCinema";
+  if (s.includes("crane")) return "collapsedCrane";
+  if (s.includes("city center") || s.includes("citycenter")) return "cityCenter";
+  // Woods
   if ((s.includes("old") && s.includes("sawmill")) || s.includes("abandoned")) {
     return "oldSawmill";
   }
@@ -64,6 +75,7 @@ function normalizeBtrStopKey(name: string): string {
   if (s.includes("depot") || s.includes("train")) return "trainDepot";
   if (s.includes("emercom")) return "emercomBase";
   if (s.includes("junction")) return "junction";
+  // Lighthouse
   if (s.includes("northern") && s.includes("checkpoint")) {
     return "northernCheckpoint";
   }
@@ -100,6 +112,8 @@ export function MapViewer({
   playerPosition,
   btr,
   btrStops,
+  questPins,
+  questPolygons,
   filters,
   toasts,
 }: MapViewerProps) {
@@ -108,6 +122,7 @@ export function MapViewer({
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const aiLayerRef = useRef<L.LayerGroup | null>(null);
   const btrLayerRef = useRef<L.LayerGroup | null>(null);
+  const questLayerRef = useRef<L.LayerGroup | null>(null);
   const playerLayerRef = useRef<L.LayerGroup | null>(null);
   const boundsRef = useRef<L.LatLngBounds | null>(null);
   const lastClusterSigRef = useRef<string>("");
@@ -215,8 +230,37 @@ export function MapViewer({
     });
 
     mapRef.current = map;
+
+    const clampTooltip = (e: L.TooltipEvent) => {
+      const el = e.tooltip.getElement();
+      if (!el) return;
+      el.style.marginLeft = "0px";
+      el.style.marginTop = "0px";
+      requestAnimationFrame(() => {
+        const hostRect = host.getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
+        const pad = 6;
+        let dx = 0;
+        if (rect.left < hostRect.left + pad) {
+          dx = hostRect.left + pad - rect.left;
+        } else if (rect.right > hostRect.right - pad) {
+          dx = hostRect.right - pad - rect.right;
+        }
+        let dy = 0;
+        if (rect.top < hostRect.top + pad) {
+          dy = hostRect.top + pad - rect.top;
+        } else if (rect.bottom > hostRect.bottom - pad) {
+          dy = hostRect.bottom - pad - rect.bottom;
+        }
+        if (dx !== 0) el.style.marginLeft = `${Math.round(dx)}px`;
+        if (dy !== 0) el.style.marginTop = `${Math.round(dy)}px`;
+      });
+    };
+    map.on("tooltipopen", clampTooltip);
+
     aiLayerRef.current = L.layerGroup().addTo(map);
     btrLayerRef.current = L.layerGroup().addTo(map);
+    questLayerRef.current = L.layerGroup().addTo(map);
     playerLayerRef.current = L.layerGroup().addTo(map);
 
     if (cfg.svgPath && svg) {
@@ -299,10 +343,12 @@ export function MapViewer({
       needsFitRef.current = false;
       lastViewportSizeRef.current = null;
       playerLayerRef.current = null;
+      questLayerRef.current = null;
       btrLayerRef.current = null;
       aiLayerRef.current = null;
       tileLayerRef.current = null;
       mapRef.current = null;
+      map.off("tooltipopen", clampTooltip);
       map.remove();
     };
   }, [readyKey]);
@@ -444,7 +490,7 @@ export function MapViewer({
       const tip = buildClusterTooltip(c, floorLabel);
 
       L.marker(latLng, { icon, interactive: !clickThrough })
-        .bindTooltip(tip, { direction: "top", offset: [0, -8] })
+        .bindTooltip(tip, { direction: "auto", offset: [0, -8] })
         .addTo(group);
     }
   }, [
@@ -497,7 +543,7 @@ export function MapViewer({
 
     const icon = L.divIcon({
       className: "ai-pin-wrapper",
-      html: `<div class="ai-pin-alive cat-btr"></div><span class="ai-pin-tag">BTR (추정)</span>`,
+      html: `<div class="ai-pin-alive cat-btr"></div>`,
       iconSize: [18, 18],
       iconAnchor: [9, 9],
     });
@@ -505,9 +551,63 @@ export function MapViewer({
     const tip = `<b>BTR (추정 위치)</b><br/>${escapeHtml(btr.summary)}`;
 
     L.marker(gamePosToLatLng(pos), { icon, interactive: !clickThrough })
-      .bindTooltip(tip, { direction: "top", offset: [0, -8] })
+      .bindTooltip(tip, { direction: "auto", offset: [0, -8] })
       .addTo(group);
   }, [mapVersion, btr, btrStops, filters.btr, clickThrough]);
+
+  // 퀘스트 핀 & zone outline 폴리곤
+  useEffect(() => {
+    const group = questLayerRef.current;
+    if (!group) return;
+    group.clearLayers();
+
+    if (!filters.quest) return;
+
+    for (const poly of questPolygons) {
+      const latLngs = poly.outline.map(([x, z]) => L.latLng(z, x));
+      const tip = `<b>${escapeHtml(poly.taskTitle)}</b><br/>${escapeHtml(
+        poly.objectiveDesc
+      )}`;
+      L.polygon(latLngs, {
+        color: "#fbbf24",
+        weight: 1.5,
+        dashArray: "5 4",
+        fillColor: "#f59e0b",
+        fillOpacity: 0.14,
+        interactive: !clickThrough,
+      })
+        .bindTooltip(tip, { direction: "auto"})
+        .addTo(group);
+    }
+
+    for (const pin of questPins) {
+      const icon = L.divIcon({
+        className: "quest-pin-wrapper",
+        html: `<div class="quest-pin-dot kind-${pin.kind}"></div>`,
+        iconSize: [16, 16],
+        iconAnchor: [8, 8],
+      });
+
+      const extraLines = [
+        pin.itemLabel ? `아이템/지점: ${escapeHtml(pin.itemLabel)}` : "",
+        pin.keyHint ? `열쇠: ${escapeHtml(pin.keyHint)}` : "",
+      ]
+        .filter(Boolean)
+        .join("<br/>");
+
+      const tip = `<b>${escapeHtml(pin.taskTitle)}</b><br/>${escapeHtml(
+        pin.objectiveDesc
+      )}${extraLines ? `<br/>${extraLines}` : ""}`;
+
+      L.marker(gamePosToLatLng(pin.pos), {
+        icon,
+        interactive: !clickThrough,
+        zIndexOffset: 500,
+      })
+        .bindTooltip(tip, { direction: "auto", offset: [0, -8] })
+        .addTo(group);
+    }
+  }, [mapVersion, questPins, questPolygons, filters.quest, clickThrough]);
 
   useEffect(() => {
     const group = playerLayerRef.current;
@@ -564,7 +664,7 @@ export function MapViewer({
       interactive: !clickThrough,
       zIndexOffset: 900,
     })
-      .bindTooltip(tip, { direction: "top", offset: [0, -10] })
+      .bindTooltip(tip, { direction: "auto", offset: [0, -10] })
       .addTo(group);
   }, [mapVersion, playerPosition, clickThrough, floorExtentList, isSvgMode]);
 
