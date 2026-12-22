@@ -38,6 +38,7 @@ const STOP_DURATION_SECS: i64 = 120;
 const STREETS_STOP_DURATION_SECS: i64 = 100;
 const READY_BEFORE_DEPART_SECS: i64 = 10;
 const AMBIGUOUS_MARGIN_SECS: i64 = 4;
+const LIGHTHOUSE_STOP_DURATION_SECS: i64 = 70;
 
 // ===== 우드 (Woods) 5개 노선 =====
 const R1_WEST_LEGS: &[RouteLeg] = &[
@@ -95,38 +96,38 @@ const WOODS_ROUTES: &[BtrRoute] = &[
     BtrRoute { tag: "e4", legs: R4_EAST_LEGS },
 ];
 
-// ===== 등대 (Lighthouse) 3개 노선 =====
+// ===== 등대 (Lighthouse) 3개 노선 (2026-12-22 실로그 기반 보정) =====
 const LH_R1_NORTHERN: &[RouteLeg] = &[
-    RouteLeg { from: "northernCheckpoint", to: "wtpBuilding1", drive_secs: 35 },
-    RouteLeg { from: "wtpBuilding1", to: "construction", drive_secs: 55 },
-    RouteLeg { from: "construction", to: "unCheckpoint", drive_secs: 45 },
+    RouteLeg { from: "northernCheckpoint", to: "wtpBuilding1", drive_secs: 36 },
+    RouteLeg { from: "wtpBuilding1", to: "construction", drive_secs: 36 },
+    RouteLeg { from: "construction", to: "unCheckpoint", drive_secs: 26 },
     RouteLeg { from: "unCheckpoint", to: "roadToLighthouse", drive_secs: 55 },
-    RouteLeg { from: "roadToLighthouse", to: "southernRoad", drive_secs: 45 },
-    RouteLeg { from: "southernRoad", to: "villageCrossroads", drive_secs: 75 },
-    RouteLeg { from: "villageCrossroads", to: "wtpBuilding2", drive_secs: 85 },
-    RouteLeg { from: "wtpBuilding2", to: "northernCheckpoint", drive_secs: 40 },
+    RouteLeg { from: "roadToLighthouse", to: "southernRoad", drive_secs: 48 },
+    RouteLeg { from: "southernRoad", to: "villageCrossroads", drive_secs: 63 },
+    RouteLeg { from: "villageCrossroads", to: "wtpBuilding2", drive_secs: 82 },
+    RouteLeg { from: "wtpBuilding2", to: "northernCheckpoint", drive_secs: 42 },
 ];
 
 const LH_R2_EASTERN: &[RouteLeg] = &[
-    RouteLeg { from: "wtpBuilding2", to: "northernCheckpoint", drive_secs: 40 },
-    RouteLeg { from: "northernCheckpoint", to: "wtpBuilding1", drive_secs: 35 },
-    RouteLeg { from: "wtpBuilding1", to: "construction", drive_secs: 55 },
-    RouteLeg { from: "construction", to: "unCheckpoint", drive_secs: 45 },
+    RouteLeg { from: "wtpBuilding2", to: "northernCheckpoint", drive_secs: 42 },
+    RouteLeg { from: "northernCheckpoint", to: "wtpBuilding1", drive_secs: 36 },
+    RouteLeg { from: "wtpBuilding1", to: "construction", drive_secs: 36 },
+    RouteLeg { from: "construction", to: "unCheckpoint", drive_secs: 26 },
     RouteLeg { from: "unCheckpoint", to: "roadToLighthouse", drive_secs: 55 },
-    RouteLeg { from: "roadToLighthouse", to: "southernRoad", drive_secs: 45 },
-    RouteLeg { from: "southernRoad", to: "villageCrossroads", drive_secs: 75 },
-    RouteLeg { from: "villageCrossroads", to: "wtpBuilding2", drive_secs: 85 },
+    RouteLeg { from: "roadToLighthouse", to: "southernRoad", drive_secs: 48 },
+    RouteLeg { from: "southernRoad", to: "villageCrossroads", drive_secs: 63 },
+    RouteLeg { from: "villageCrossroads", to: "wtpBuilding2", drive_secs: 82 },
 ];
 
 const LH_R3_EASTERN: &[RouteLeg] = &[
-    RouteLeg { from: "wtpBuilding2", to: "villageCrossroads", drive_secs: 85 },
+    RouteLeg { from: "wtpBuilding2", to: "villageCrossroads", drive_secs: 82 },
     RouteLeg { from: "villageCrossroads", to: "construction", drive_secs: 40 },
-    RouteLeg { from: "construction", to: "unCheckpoint", drive_secs: 45 },
+    RouteLeg { from: "construction", to: "unCheckpoint", drive_secs: 26 },
     RouteLeg { from: "unCheckpoint", to: "roadToLighthouse", drive_secs: 55 },
-    RouteLeg { from: "roadToLighthouse", to: "southernRoad", drive_secs: 45 },
-    RouteLeg { from: "southernRoad", to: "wtpBuilding1", drive_secs: 125 },
-    RouteLeg { from: "wtpBuilding1", to: "northernCheckpoint", drive_secs: 35 },
-    RouteLeg { from: "northernCheckpoint", to: "wtpBuilding2", drive_secs: 40 },
+    RouteLeg { from: "roadToLighthouse", to: "southernRoad", drive_secs: 48 },
+    RouteLeg { from: "southernRoad", to: "wtpBuilding1", drive_secs: 105 },
+    RouteLeg { from: "wtpBuilding1", to: "northernCheckpoint", drive_secs: 36 },
+    RouteLeg { from: "northernCheckpoint", to: "wtpBuilding2", drive_secs: 42 },
 ];
 
 const LIGHTHOUSE_ROUTES: &[BtrRoute] = &[
@@ -343,7 +344,7 @@ pub fn estimate_btr(input: BtrInput<'_>) -> Option<BtrEstimate> {
     }
 
     let (routes, stop_secs) = match map_id {
-        "lighthouse" => (LIGHTHOUSE_ROUTES, STOP_DURATION_SECS),
+        "lighthouse" => (LIGHTHOUSE_ROUTES, LIGHTHOUSE_STOP_DURATION_SECS),
         "streets-of-tarkov" => (STREETS_ROUTES, STREETS_STOP_DURATION_SECS),
         _ => (WOODS_ROUTES, STOP_DURATION_SECS),
     };
@@ -555,7 +556,7 @@ mod tests {
         .unwrap();
         assert_eq!(est1.phase, "waiting");
 
-        let s2 = s1 + TimeDelta::seconds(215);
+        let s2 = s1 + TimeDelta::seconds(162);
         let est2 = estimate_btr(BtrInput {
             map_id: "lighthouse",
             ended: false,
@@ -567,7 +568,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(est2.phase, "stopped");
-        assert_eq!(est2.summary, "공사장 정차 중 · 출발까지 약 1:40");
+        assert_eq!(est2.summary, "공사장 정차 중 · 출발까지 약 0:50");
         assert_eq!(est2.current_stop.as_deref(), Some("construction"));
     }
 

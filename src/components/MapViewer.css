@@ -235,7 +235,8 @@
   width: 8px;
   height: 8px;
   border-width: 1px;
-  background: #eab308;
+  background: #cbd5e1;
+  border-color: #0f172a;
 }
 
 .ai-pin-alive.cat-civilian {
@@ -399,8 +400,8 @@
   width: 13px;
   height: 13px;
   font-size: 10px;
-  color: #facc15;
-  border-color: rgba(250, 204, 21, 0.4);
+  color: #cbd5e1;
+  border-color: rgba(203, 213, 225, 0.5);
 }
 
 .ai-pin-dead.my-kill {
@@ -521,14 +522,22 @@
 
 .quest-pin-dot {
   box-sizing: border-box;
-  width: 12px;
-  height: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1;
   border-radius: 50%;
-  background: #f59e0b;
-  border: 2px solid #fef08a;
-  box-shadow: 0 0 0 1px #0f172a, 0 0 6px rgba(245, 158, 11, 0.75);
+  background: #1f1a10;
+  color: #fef08a;
+  border: 1.5px solid #facc15;
+  box-shadow: 0 0 0 1px #0f172a, 0 0 6px rgba(245, 158, 11, 0.55);
 }
 
+/* 획득 (findQuestItem): 황금 마름모 */
 .quest-pin-dot.kind-item {
   width: 11px;
   height: 11px;
@@ -538,12 +547,48 @@
   border: 1.5px solid #78350f;
 }
 
+/* 설치·배치 (plantQuestItem / plantItem): 사각형 + ▼ */
+.quest-pin-dot.kind-plant {
+  border-radius: 3px;
+  font-size: 8px;
+}
+
+/* 마킹 (mark): 둥근 배지 + M */
+.quest-pin-dot.kind-mark {
+  border-color: #fbbf24;
+  font-size: 9px;
+}
+
+/* 사용 (useItem): 주황 테두리 + ✦ */
+.quest-pin-dot.kind-use {
+  border-color: #fb923c;
+  color: #fed7aa;
+  font-size: 10px;
+}
+
+/* 방문 (외곽선 없을 때 폴백): 속 빈 황금 링 */
+.quest-pin-dot.kind-visit {
+  width: 12px;
+  height: 12px;
+  background: rgba(15, 23, 42, 0.35);
+  border: 2px solid #fbbf24;
+}
+
+/* 처치 (외곽선 없을 때 폴백): 붉은 테두리 + ⌖ */
+.quest-pin-dot.kind-shoot {
+  background: #261316;
+  border-color: #f87171;
+  color: #fecaca;
+  font-size: 11px;
+  box-shadow: 0 0 0 1px #0f172a, 0 0 6px rgba(248, 113, 113, 0.65);
+}
+
+/* 탈출 (extract): 청록 배지 + → */
 .quest-pin-dot.kind-extract {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: #14b8a6;
-  border: 2px solid #fef08a;
+  background: #0f766e;
+  border-color: #fef08a;
+  color: #fef08a;
+  font-size: 10px;
   box-shadow: 0 0 0 1px #0f172a, 0 0 6px rgba(20, 184, 166, 0.75);
 }
 

@@ -474,6 +474,26 @@ function isNear3d(
   return dx * dx + dy * dy + dz * dz <= tol * tol;
 }
 
+function resolveQuestPinKind(objType: string): QuestPinItem["kind"] {
+  switch (objType) {
+    case "findQuestItem":
+      return "item";
+    case "plantQuestItem":
+    case "plantItem":
+      return "plant";
+    case "mark":
+      return "mark";
+    case "useItem":
+      return "use";
+    case "shoot":
+      return "shoot";
+    case "extract":
+      return "extract";
+    default:
+      return "visit";
+  }
+}
+
 export function buildQuestMapOverlays(
   catalog: QuestCatalog | null,
   progress: QuestProgress,
@@ -519,20 +539,32 @@ export function buildQuestMapOverlays(
               (obj.maps.length === 0 && task.mapId === mapId)));
         if (!zMatches) return;
 
-        if (z.outline.length >= 3) {
+        const hasOutline = z.outline.length >= 3;
+        if (hasOutline) {
           polygons.push({
             key: `poly_${task.id}_${obj.id}_${idx}`,
+            kind:
+              obj.type === "shoot"
+                ? "shoot"
+                : obj.type === "visit"
+                  ? "visit"
+                  : "other",
             taskTitle,
             objectiveDesc: desc,
             outline: z.outline,
           });
         }
 
-        if (!placedForObj.some((p) => isNear3d(p, z.position, 0.8))) {
+        const skipCenterPin =
+          hasOutline && (obj.type === "visit" || obj.type === "shoot");
+        if (
+          !skipCenterPin &&
+          !placedForObj.some((p) => isNear3d(p, z.position, 0.8))
+        ) {
           placedForObj.push(z.position);
           pins.push({
             key: `zone_${task.id}_${obj.id}_${idx}`,
-            kind: obj.type === "plantQuestItem" ? "item" : "zone",
+            kind: resolveQuestPinKind(obj.type),
             taskId: task.id,
             taskTitle,
             objectiveDesc: desc,

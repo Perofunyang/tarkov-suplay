@@ -21,6 +21,7 @@ import {
   isTaskAvailable,
   taskMatchesMap,
 } from "../utils/questHelpers";
+import { invoke } from "@tauri-apps/api/core";
 
 interface QuestPanelProps {
   maps: MapConfig[];
@@ -233,6 +234,11 @@ export function QuestPanel({
     onSaveProfile(Math.max(1, Math.min(100, parsed)), progress.playerFaction);
   };
 
+  const openWiki = (url: string | undefined) => {
+    if (!url || !url.startsWith("https://")) return;
+    invoke("open_external_url", { url }).catch(console.error);
+  };
+
   return (
     <div className="quest-panel" onPointerDown={(e) => e.stopPropagation()}>
       <div className="quest-panel-top">
@@ -396,9 +402,20 @@ export function QuestPanel({
                   <div key={entry.task.id} className="quest-card in-progress">
                     <div className="quest-card-head">
                       <div>
-                        <div className="quest-card-title">
-                          {entry.taskTitle}
-                        </div>
+                        {entry.task.wikiLink ? (
+                          <button
+                            type="button"
+                            className="quest-title-link"
+                            onClick={() => openWiki(entry.task.wikiLink)}
+                            title="타르코프 위키 열기"
+                          >
+                            {entry.taskTitle} ↗
+                          </button>
+                        ) : (
+                          <div className="quest-card-title">
+                            {entry.taskTitle}
+                          </div>
+                        )}
                         <div className="quest-card-meta">
                           <span className="q-pill">{entry.traderLabel}</span>
                           <span className="q-pill">
@@ -732,9 +749,20 @@ export function QuestPanel({
                   >
                     <div className="quest-card-head">
                       <div>
-                        <div className="quest-card-title">
-                          {formatTaskTitle(task)}
-                        </div>
+                        {task.wikiLink ? (
+                          <button
+                            type="button"
+                            className="quest-title-link"
+                            onClick={() => openWiki(task.wikiLink)}
+                            title="타르코프 위키 열기"
+                          >
+                            {formatTaskTitle(task)} ↗
+                          </button>
+                        ) : (
+                          <div className="quest-card-title">
+                            {formatTaskTitle(task)}
+                          </div>
+                        )}
                         <div className="quest-card-meta">
                           <span className="q-pill">{traderLabel}</span>
                           <span className="q-pill">{mapLabel}</span>

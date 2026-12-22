@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Manager, State};
 
-const QUEST_CATALOG_SCHEMA_VERSION: u32 = 4;
+const QUEST_CATALOG_SCHEMA_VERSION: u32 = 5;
 const QUEST_CATALOG_TTL_SECS: u64 = 24 * 3600;
 const COLLECTOR_TASK_ID: &str = "5c51aac186f77432ea65c552";
 
@@ -97,6 +97,8 @@ pub struct QuestTaskDto {
     pub lightkeeper_required: bool,
     pub prereq_task_ids: Vec<String>,
     pub objectives: Vec<QuestObjectiveDto>,
+    #[serde(default)]
+    pub wiki_link: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1063,6 +1065,12 @@ pub fn build_catalog_from_values(
             lightkeeper_required: t.get("lightkeeperRequired").and_then(|x| x.as_bool()).unwrap_or(false),
             prereq_task_ids: extract_prereq_task_ids(t),
             objectives,
+            wiki_link: t
+                .get("wikiLink")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string(),
         });
     }
 

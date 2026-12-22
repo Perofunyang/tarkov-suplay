@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
 import { CollectorPanel } from "./components/CollectorPanel";
@@ -18,6 +18,13 @@ import { useRaidTracker } from "./hooks/useRaidTracker";
 import { EndingType } from "./types/quest";
 import { computeGoalRequirements } from "./utils/goalHelpers";
 import { buildQuestMapOverlays } from "./utils/questHelpers";
+
+interface UpdateInfoDto {
+  currentVersion: string;
+  latestVersion: string;
+  releaseUrl: string;
+  releaseName: string;
+}
 
 type MainTab =
   | "map"
@@ -75,6 +82,7 @@ function App() {
     reloadForMode,
     saveProfile,
     setTaskStatus,
+    setTaskHidden,
     toggleObjective,
     completePrerequisites,
     resetQuestItemsOnMap,
@@ -90,11 +98,29 @@ function App() {
     applyImportedProfile,
     setGoalConfig,
     toggleStoryStep,
-    setTaskHidden,
   } = useQuests();
 
   const [activeTab, setActiveTab] = useState<MainTab>("map");
   const [showSettings, setShowSettings] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfoDto | null>(null);
+  const prevRaidEndedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    invoke<UpdateInfoDto | null>("check_app_update")
+      .then((info) => {
+        if (info) setUpdateInfo(info);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const curEnded = Boolean(raidSnapshot?.raidEnded);
+    const justEnded = curEnded && !prevRaidEndedRef.current;
+    prevRaidEndedRef.current = curEnded;
+    if (justEnded && questCatalog && !syncingLogs) {
+      syncFromLogs();
+    }
+  }, [raidSnapshot?.raidEnded, questCatalog, syncingLogs, syncFromLogs]);
 
   useEffect(() => {
     if (clickThrough || compactMode) {
@@ -153,6 +179,8 @@ function App() {
 
   const hasQuestPins =
     questOverlays.pins.length > 0 || questOverlays.polygons.length > 0;
+  const questOverlayCount =
+    questOverlays.pins.length + questOverlays.polygons.length;
 
   const isActiveScavRaid = Boolean(
     raidSnapshot && raidSnapshot.isScavRaid && !raidSnapshot.raidEnded
@@ -165,12 +193,19 @@ function App() {
   const nextPrestigeNum =
     goalReqs.nextPrestigeLevel ??
     Math.min(maxPrestigeNum, questProgress.prestigeLevel + 1);
-    
+
   const handleOpenSettings = async () => {
     if (compactMode) {
       await toggleCompact();
     }
     setShowSettings(true);
+  };
+
+  const handleRescanAll = () => {
+    rescanLogs();
+    if (questCatalog) {
+      syncFromLogs();
+    }
   };
 
   const handleCloseApp = () => {
@@ -234,8 +269,8 @@ function App() {
 
               <button
                 className="tool-btn"
-                onClick={rescanLogs}
-                title="최신 세션 로그를 처음부터 다시 스캔합니다"
+                onClick={handleRescanAll}
+                title="최신 레이드 로그와 퀘스트 진행 현황을 함께 다시 스캔합니다"
               >
                 재스캔
               </button>
@@ -249,6 +284,36 @@ function App() {
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {updateInfo && !clickThrough && !compactMode && (
+        <div className="update-bar" onPointerDown={(e) => e.stopPropagation()}>
+          <span>
+            새 버전 v{updateInfo.latestVersion} (현재 v
+            {updateInfo.currentVersion})
+          </span>
+          <div className="update-bar-actions">
+            <button
+              type="button"
+              className="tool-btn primary"
+              onClick={() =>
+                invoke("open_external_url", {
+                  url: updateInfo.releaseUrl,
+                }).catch(console.error)
+              }
+            >
+              받기
+            </button>
+            <button
+              type="button"
+              className="tool-btn"
+              onClick={() => setUpdateInfo(null)}
+              title="이번 실행 동안 숨기기"
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 
@@ -266,7 +331,7 @@ function App() {
             className={`main-tab-btn ${activeTab === "quest" ? "active" : ""}`}
             onClick={() => setActiveTab("quest")}
           >
-            퀘스트{hasQuestPins ? ` (${questOverlays.pins.length})` : ""}
+            퀘스트{hasQuestPins ? ` (${questOverlayCount})` : ""}
           </button>
           <button
             type="button"
@@ -380,13 +445,16 @@ function App() {
               </span>
             ) : (
               <span className={raidSnapshot?.hasAiData ? "badge-auto" : ""}>
-                {raidSnapshot
-                  ? raidSnapshot.diagnostic
-                  : `상태: ${mapSourceMode}`}
-                {raidSnapshot?.poolMapId &&
+                {questNotice
+                  ? questNotice
+                  : raidSnapshot
+                    ? raidSnapshot.diagnostic
+                    : `상태: ${mapSourceMode}`}
+                {!questNotice &&
+                  raidSnapshot?.poolMapId &&
                   raidSnapshot.poolMapId !== raidSnapshot.mapId &&
                   ` · 변칙 스폰(${raidSnapshot.poolMapId})`}
-                {isActiveScavRaid && " · 스캐브 (퀘스트 숨김)"}
+                {!questNotice && isActiveScavRaid && " · 스캐브 (퀘스트 숨김)"}
               </span>
             )}
             {!clickThrough && (
@@ -431,10 +499,10 @@ function App() {
           onSyncFromLogs={syncFromLogs}
           onSaveProfile={saveProfile}
           onSetTaskStatus={setTaskStatus}
+          onSetTaskHidden={setTaskHidden}
           onToggleObjective={toggleObjective}
           onCompletePrerequisites={completePrerequisites}
           onResetQuestItemsOnMap={resetQuestItemsOnMap}
-          onSetTaskHidden={setTaskHidden}
         />
       )}
 
@@ -517,7 +585,9 @@ function App() {
           btr={compactMode ? null : (raidSnapshot?.btr ?? null)}
           btrStops={currentBtrStops}
           questPins={compactMode || isActiveScavRaid ? [] : questOverlays.pins}
-          questPolygons={compactMode || isActiveScavRaid ? [] : questOverlays.polygons}
+          questPolygons={
+            compactMode || isActiveScavRaid ? [] : questOverlays.polygons
+          }
           filters={filters}
           toasts={compactMode ? [] : toasts}
         />

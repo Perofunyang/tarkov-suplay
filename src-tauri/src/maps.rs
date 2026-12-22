@@ -444,7 +444,7 @@ pub async fn get_map_svg(
     Ok(svg_text)
 }
 
-const MAPS_API_CACHE_VERSION: u32 = 2;
+const MAPS_API_CACHE_VERSION: u32 = 3;
 const MAPS_API_CACHE_TTL_SECS: u64 = 24 * 3600;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -528,11 +528,11 @@ fn looks_like_translation_key(s: &str) -> bool {
 fn lighthouse_fallback_btr_stops() -> Vec<BtrStopDto> {
     vec![
         BtrStopDto { name: "Northern Checkpoint".into(), pos: [106.0, 10.0, -955.0] },
-        BtrStopDto { name: "WTP Building 1".into(), pos: [56.0, 10.0, -730.0] },
-        BtrStopDto { name: "WTP Building 2".into(), pos: [-172.0, 10.0, -860.0] },
-        BtrStopDto { name: "Village Crossroads".into(), pos: [-145.0, 10.0, -420.0] },
-        BtrStopDto { name: "Construction".into(), pos: [42.0, 10.0, -325.0] },
-        BtrStopDto { name: "UN Checkpoint".into(), pos: [38.0, 10.0, -120.0] },
+        BtrStopDto { name: "WTP Building 1".into(), pos: [56.0, 10.0, -680.0] },
+        BtrStopDto { name: "WTP Building 2".into(), pos: [-115.0, 10.0, -745.0] },
+        BtrStopDto { name: "Village Crossroads".into(), pos: [-160.0, 10.0, -345.0] },
+        BtrStopDto { name: "Construction".into(), pos: [45.0, 10.0, -295.0] },
+        BtrStopDto { name: "UN Checkpoint".into(), pos: [38.0, 10.0, -40.0] },
         BtrStopDto { name: "Southern Road".into(), pos: [-288.0, 11.5, 420.0] },
         BtrStopDto { name: "Road to Lighthouse".into(), pos: [5.0, 10.0, 455.0] },
     ]

@@ -196,7 +196,7 @@ pub fn reduce_raids(events: &[LogEvent], session_dir: &str) -> ReduceOutput {
     let mut pending_deaths: HashMap<String, &LogEvent> = HashMap::new();
     let mut active_profiles: HashMap<String, String> = HashMap::new();
     let mut last_hit_by_bot: HashMap<String, String> = HashMap::new();
-    let mut difficulty_profiles: HashMap<(String, String), &LogEvent> = HashMap::new();
+    let mut difficulty_profiles: HashMap<String, &LogEvent> = HashMap::new();
     let mut profile_difficulties: HashMap<String, (String, String)> = HashMap::new();
     let mut local_player = String::new();
     let mut last_match_time: Option<NaiveDateTime> = None;
@@ -227,19 +227,16 @@ pub fn reduce_raids(events: &[LogEvent], session_dir: &str) -> ReduceOutput {
             EventKind::PmcProfileTaken => {
                 if !cur.ended {
                     cur.has_ai_data = true;
-                    difficulty_profiles.insert((ev.evidence.file.clone(), ev.value.clone()), ev);
+                    difficulty_profiles.insert(ev.value.clone(), ev);
                 }
             }
             EventKind::PmcDifficultySpawn => {
                 if !cur.ended {
                     cur.has_ai_data = true;
-                    if let Some(prof) =
-                        difficulty_profiles.remove(&(ev.evidence.file.clone(), ev.id.clone()))
-                    {
-                        let dt = (ev.time - prof.time).num_milliseconds();
-                        if (0..=2000).contains(&dt)
-                            && ev.evidence.line > prof.evidence.line
-                            && ev.evidence.line - prof.evidence.line <= 64
+                    if let Some(prof) = difficulty_profiles.remove(&ev.id) {
+                        if ev.time >= prof.time
+                            && (ev.evidence.file != prof.evidence.file
+                                || ev.evidence.line > prof.evidence.line)
                         {
                             let assoc = (ev.value.clone(), ev.extra.to_ascii_lowercase());
                             if let Some(prev) = profile_difficulties.get(&prof.id) {
@@ -255,6 +252,21 @@ pub fn reduce_raids(events: &[LogEvent], session_dir: &str) -> ReduceOutput {
                                     }
                                 }
                             } else {
+                                if matches!(
+                                    assoc.1.as_str(),
+                                    "easy" | "normal" | "hard" | "impossible"
+                                ) {
+                                    for pmc in cur.pmcs.values_mut() {
+                                        for inst in &mut pmc.instances {
+                                            if inst.profile.eq_ignore_ascii_case(&prof.id)
+                                                && inst.role.eq_ignore_ascii_case(&assoc.0)
+                                                && inst.pmc_difficulty.is_empty()
+                                            {
+                                                inst.pmc_difficulty = assoc.1.clone();
+                                            }
+                                        }
+                                    }
+                                }
                                 profile_difficulties.insert(prof.id.clone(), assoc);
                             }
                         }
@@ -854,5 +866,20 @@ mod tests {
             out.prune_cutoff.map(|t| t.to_string()),
             Some("2026-12-08 21:30:00".to_string())
         );
+    }
+
+    #[test]
+    fn matches_delayed_pooled_pmc_difficulty_beyond_2s() {
+        let events = parse_lines(&[
+            ("app.log", "2026-12-22 15:37:00.000|Info|application|MatchingCompleted:"),
+            ("app.log", "2026-12-22 15:37:01.000|Debug|application|RaidId:r1, Count:0, Locations:Sandbox_high"),
+            ("ai.log", "2026-12-22 15:37:14.408|Trace|aiData|Profile for bot typeA taken dataId:97:  profileId:6b2a1a92928e31a5e811bdbd"),
+            ("ai.log", "2026-12-22 15:37:39.491|Trace|aiData|Activate bots: Side:Savage Type:pmcBEAR  BotDifficulty:impossible  id:70  spawnPoints:1  id:97"),
+            ("ai.log", "2026-12-22 15:37:41.213|Trace|aiData|Bot activate id:17   role:pmcBEAR  profileId:6b2a1a92928e31a5e811bdbd   name:Haliren  Core Point:  37/1 pos:(182.40, 16.96, -2.28)"),
+        ]);
+
+        let raid = reduce_raids(&events, "s1").latest_raid.unwrap();
+        let pmc = raid.pmcs.get("pmcBEAR").unwrap();
+        assert_eq!(pmc.instances[0].pmc_difficulty, "impossible");
     }
 }

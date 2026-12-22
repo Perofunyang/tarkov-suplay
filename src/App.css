@@ -277,3 +277,27 @@ body,
   flex-shrink: 0;
   white-space: nowrap;
 }
+
+.update-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #fef08a;
+  background: rgba(120, 53, 15, 0.55);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.55);
+}
+
+.update-bar-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.update-bar .tool-btn {
+  padding: 2px 7px;
+  font-size: 10px;
+}

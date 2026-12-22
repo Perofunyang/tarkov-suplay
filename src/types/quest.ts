@@ -61,6 +61,7 @@ export interface QuestTask {
   lightkeeperRequired: boolean;
   prereqTaskIds: string[];
   objectives: QuestObjective[];
+  wikiLink?: string;
 }
 
 export interface HideoutItemReq {
@@ -210,7 +211,14 @@ export interface QuestLogSyncResult {
   updatedCount: number;
 }
 
-export type QuestPinKind = "zone" | "item" | "extract";
+export type QuestPinKind =
+  | "item"
+  | "plant"
+  | "mark"
+  | "use"
+  | "visit"
+  | "shoot"
+  | "extract";
 
 export interface QuestPinItem {
   key: string;
@@ -226,6 +234,7 @@ export interface QuestPinItem {
 
 export interface QuestPolygonItem {
   key: string;
+  kind: "visit" | "shoot" | "other";
   taskTitle: string;
   objectiveDesc: string;
   outline: [number, number][];

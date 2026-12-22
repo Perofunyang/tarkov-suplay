@@ -563,29 +563,48 @@ export function MapViewer({
 
     if (!filters.quest) return;
 
+    const pinGlyph = (kind: QuestPinItem["kind"]): string => {
+      switch (kind) {
+        case "plant":
+          return "▼";
+        case "mark":
+          return "M";
+        case "use":
+          return "✦";
+        case "shoot":
+          return "⌖";
+        case "extract":
+          return "→";
+        default:
+          return "";
+      }
+    };
+
     for (const poly of questPolygons) {
       const latLngs = poly.outline.map(([x, z]) => L.latLng(z, x));
+      const isShoot = poly.kind === "shoot";
       const tip = `<b>${escapeHtml(poly.taskTitle)}</b><br/>${escapeHtml(
         poly.objectiveDesc
       )}`;
       L.polygon(latLngs, {
-        color: "#fbbf24",
+        color: isShoot ? "#f87171" : "#fbbf24",
         weight: 1.5,
         dashArray: "5 4",
-        fillColor: "#f59e0b",
+        fillColor: isShoot ? "#ef4444" : "#f59e0b",
         fillOpacity: 0.14,
         interactive: !clickThrough,
       })
-        .bindTooltip(tip, { direction: "auto"})
+        .bindTooltip(tip, { direction: "top" })
         .addTo(group);
     }
 
     for (const pin of questPins) {
+      const glyph = pinGlyph(pin.kind);
       const icon = L.divIcon({
         className: "quest-pin-wrapper",
-        html: `<div class="quest-pin-dot kind-${pin.kind}"></div>`,
-        iconSize: [16, 16],
-        iconAnchor: [8, 8],
+        html: `<div class="quest-pin-dot kind-${pin.kind}">${glyph}</div>`,
+        iconSize: [18, 18],
+        iconAnchor: [9, 9],
       });
 
       const extraLines = [
@@ -604,7 +623,7 @@ export function MapViewer({
         interactive: !clickThrough,
         zIndexOffset: 500,
       })
-        .bindTooltip(tip, { direction: "auto", offset: [0, -8] })
+        .bindTooltip(tip, { direction: "top", offset: [0, -8] })
         .addTo(group);
     }
   }, [mapVersion, questPins, questPolygons, filters.quest, clickThrough]);

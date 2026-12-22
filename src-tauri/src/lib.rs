@@ -7,6 +7,7 @@ mod quests;
 mod quests_db;
 mod screenshot_watcher;
 mod tracker;
+mod updater;
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -248,6 +249,8 @@ pub fn run() {
             quests_db::set_story_step_done,
             quests_db::restore_prestige_backup,
             quests_db::set_task_hidden,
+            updater::check_app_update,
+            updater::open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
